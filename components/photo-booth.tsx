@@ -82,6 +82,7 @@ export function PhotoBooth() {
   const [shootingIndex, setShootingIndex] = useState<number | null>(null);
   const [isFlashing, setIsFlashing] = useState(false);
   const [capturedAt, setCapturedAt] = useState(0);
+  const [retakeIndex, setRetakeIndex] = useState<number | null>(null);
 
   const previewCanvasRef = useRef<HTMLCanvasElement>(null);
   const resultCanvasRef = useRef<HTMLCanvasElement>(null);
@@ -97,6 +98,19 @@ export function PhotoBooth() {
   useEffect(() => {
     paramsRef.current = params;
   }, [params]);
+
+  const shootRef = useRef(shoot);
+
+  useEffect(() => {
+    shootRef.current = shoot;
+  });
+
+  useEffect(() => {
+    if (phase !== "capture" || status !== "ready" || retakeIndex === null || shootingRef.current) {
+      return;
+    }
+    shootRef.current([retakeIndex], true);
+  }, [phase, status, retakeIndex]);
 
   useEffect(() => {
     const canvas = previewCanvasRef.current;
@@ -176,7 +190,7 @@ export function PhotoBooth() {
     setParams((current) => ({ ...current, [key]: value }));
   }
 
-  async function shoot(indices: number[]) {
+  async function shoot(indices: number[], returnToResult = false) {
     const video = videoRef.current;
     if (!video || shootingRef.current) {
       return;
@@ -215,6 +229,21 @@ export function PhotoBooth() {
     shootingRef.current = false;
     setShootingIndex(null);
     setCountdown(null);
+    if (returnToResult) {
+      setRetakeIndex(null);
+      setPhase("result");
+    }
+  }
+
+  function startRetake(index: number) {
+    setRetakeIndex(index);
+    setPhase("capture");
+  }
+
+  function cancelRetake() {
+    shootingRef.current = false;
+    setRetakeIndex(null);
+    setPhase("result");
   }
 
   function handlePrimaryAction() {
@@ -498,7 +527,15 @@ export function PhotoBooth() {
             </div>
 
             <div className="flex justify-center pt-2">
-              {isShooting ? (
+              {retakeIndex !== null ? (
+                <button
+                  type="button"
+                  onClick={cancelRetake}
+                  className="flex h-15 w-80 items-center justify-center rounded-full border-2 border-accent text-lg font-semibold text-accent transition-colors hover:bg-accent/5"
+                >
+                  Batalkan
+                </button>
+              ) : isShooting ? (
                 <button
                   type="button"
                   onClick={() => {
@@ -536,6 +573,36 @@ export function PhotoBooth() {
               />
 
               <div className="flex w-full max-w-xl flex-col gap-8">
+                <div>
+                  <div className="mb-4 text-center text-sm font-medium text-black/80">Foto</div>
+                  <div className="flex flex-wrap justify-center gap-3">
+                    {slots.slice(0, slotCount).map((slot, index) => (
+                      <button
+                        key={slot?.id ?? index}
+                        type="button"
+                        onClick={() => startRetake(index)}
+                        title="Klik untuk memotret ulang foto ini"
+                        style={{
+                          aspectRatio: layout.aspect,
+                          backgroundImage: slot ? `url(${slot.url})` : undefined,
+                        }}
+                        className="group relative w-28 overflow-hidden rounded-xl border-2 border-transparent bg-black/6 bg-cover bg-center transition-colors hover:border-accent"
+                      >
+                        <span className="absolute inset-0 flex flex-col items-center justify-center gap-1 bg-black/45 text-xs font-medium text-white opacity-0 transition-opacity group-hover:opacity-100">
+                          <svg viewBox="0 0 24 24" className="size-5" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+                            <path d="M4 8h3l2-3h6l2 3h3v11H4z" />
+                            <circle cx="12" cy="13" r="3.5" />
+                          </svg>
+                          Foto ulang
+                        </span>
+                        <span className="absolute top-1 left-1 flex size-5 items-center justify-center rounded-full bg-white/90 text-[10px] font-semibold text-black/70">
+                          {index + 1}
+                        </span>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
                 <div>
                   <div className="mb-4 text-center text-sm font-medium text-black/80">Kisi</div>
                   <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
