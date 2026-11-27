@@ -1,3 +1,4 @@
+import { GIFEncoder, applyPalette, prequantize, quantize } from "gifenc";
 import {
   BlobSource,
   BufferTarget,
@@ -131,30 +132,115 @@ export function getLongestDuration(decoded: (WrappedCanvas[] | null)[]) {
   return Math.max(0, ...decoded.map((frames) => (frames ? getFramesDuration(frames) : 0)));
 }
 
-export async function exportLiveStrip(
+export type GifPreset = {
+  id: "small" | "medium" | "large";
+  label: string;
+  width: number;
+  delayMs: number;
+  roundRGB: number;
+};
+
+export const gifPresets: GifPreset[] = [
+  { id: "small", label: "Kecil", width: 360, delayMs: 120, roundRGB: 12 },
+  { id: "medium", label: "Sedang", width: 420, delayMs: 100, roundRGB: 0 },
+  { id: "large", label: "Besar", width: 480, delayMs: 80, roundRGB: 0 },
+];
+
+export type LiveStripTarget = "mp4" | GifPreset;
+
+function createStripPainter(
   options: StripOptions,
   decoded: (WrappedCanvas[] | null)[],
+  maxWidth: number | null,
 ) {
   const stripCanvas = document.createElement("canvas");
   composeStrip(stripCanvas, { ...options, sources: getLiveSources(decoded, 0) });
 
-  const exportCanvas = document.createElement("canvas");
-  exportCanvas.width = toEven(stripCanvas.width);
-  exportCanvas.height = toEven(stripCanvas.height);
-  const context = exportCanvas.getContext("2d")!;
+  const scale = maxWidth ? Math.min(1, maxWidth / stripCanvas.width) : 1;
+  const canvas = document.createElement("canvas");
+  canvas.width = maxWidth ? Math.round(stripCanvas.width * scale) : toEven(stripCanvas.width);
+  canvas.height = maxWidth ? Math.round(stripCanvas.height * scale) : toEven(stripCanvas.height);
+  const context = canvas.getContext("2d", { willReadFrequently: maxWidth !== null })!;
+  context.imageSmoothingQuality = "high";
 
-  const frameCount = Math.max(1, Math.round(getLongestDuration(decoded) * clipFps));
-  const steps = Array.from({ length: frameCount }, (_, index) => ({
-    timestamp: index / clipFps,
-    duration: 1 / clipFps,
-  }));
+  return {
+    canvas,
+    context,
+    paint(time: number) {
+      composeStrip(stripCanvas, { ...options, sources: getLiveSources(decoded, time) });
+      context.fillStyle = "#ffffff";
+      context.fillRect(0, 0, canvas.width, canvas.height);
+      context.drawImage(stripCanvas, 0, 0, canvas.width, canvas.height);
+    },
+  };
+}
 
-  return encodeVideo(exportCanvas, steps, (index) => {
-    composeStrip(stripCanvas, { ...options, sources: getLiveSources(decoded, index / clipFps) });
-    context.fillStyle = "#ffffff";
-    context.fillRect(0, 0, exportCanvas.width, exportCanvas.height);
-    context.drawImage(stripCanvas, 0, 0);
+function getGifFrameCount(duration: number, preset: GifPreset) {
+  return Math.max(1, Math.round((duration * 1000) / preset.delayMs));
+}
+
+function writeGifFrame(
+  encoder: ReturnType<typeof GIFEncoder>,
+  painter: ReturnType<typeof createStripPainter>,
+  preset: GifPreset,
+  time: number,
+) {
+  const { canvas, context } = painter;
+  painter.paint(time);
+  const { data } = context.getImageData(0, 0, canvas.width, canvas.height);
+  if (preset.roundRGB > 1) {
+    prequantize(data, { roundRGB: preset.roundRGB, roundAlpha: 1 });
+  }
+  const palette = quantize(data, 256);
+  encoder.writeFrame(applyPalette(data, palette), canvas.width, canvas.height, {
+    palette,
+    delay: preset.delayMs,
   });
+}
+
+export async function estimateGifSize(
+  options: StripOptions,
+  decoded: (WrappedCanvas[] | null)[],
+  preset: GifPreset,
+) {
+  const sampleCount = 3;
+  const duration = getLongestDuration(decoded);
+  const painter = createStripPainter(options, decoded, preset.width);
+  const encoder = GIFEncoder();
+  for (let index = 0; index < sampleCount; index++) {
+    writeGifFrame(encoder, painter, preset, (duration * (index + 0.5)) / sampleCount);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  }
+  encoder.finish();
+  return Math.round((encoder.bytes().length / sampleCount) * getGifFrameCount(duration, preset));
+}
+
+export async function exportLiveStrip(
+  options: StripOptions,
+  decoded: (WrappedCanvas[] | null)[],
+  target: LiveStripTarget,
+) {
+  const duration = getLongestDuration(decoded);
+
+  if (target === "mp4") {
+    const painter = createStripPainter(options, decoded, null);
+    const frameCount = Math.max(1, Math.round(duration * clipFps));
+    const steps = Array.from({ length: frameCount }, (_, index) => ({
+      timestamp: index / clipFps,
+      duration: 1 / clipFps,
+    }));
+    return encodeVideo(painter.canvas, steps, (index) => painter.paint(index / clipFps));
+  }
+
+  const painter = createStripPainter(options, decoded, target.width);
+  const encoder = GIFEncoder();
+  const frameCount = getGifFrameCount(duration, target);
+  for (let index = 0; index < frameCount; index++) {
+    writeGifFrame(encoder, painter, target, (index * target.delayMs) / 1000);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  }
+  encoder.finish();
+  return new Blob([encoder.bytes()], { type: "image/gif" });
 }
 
 export function pickFrame(frames: WrappedCanvas[], time: number) {

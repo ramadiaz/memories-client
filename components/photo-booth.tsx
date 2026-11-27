@@ -6,14 +6,18 @@ import { useCamera } from "@/hooks/use-camera";
 import { useFrameBuffer } from "@/hooks/use-frame-buffer";
 import { captureRawPhoto } from "@/lib/capture-photo";
 import { composeStrip, getFrameGeometry, type StripOptions } from "@/lib/compose-strip";
-import { downloadBlob } from "@/lib/download";
+import { downloadBlob, formatBytes } from "@/lib/download";
 import {
   clipFps,
   encodeClip,
+  estimateGifSize,
   exportLiveStrip,
   getDecodedFrames,
   getLiveSources,
+  gifPresets,
   pruneDecodedFrames,
+  type GifPreset,
+  type LiveStripTarget,
 } from "@/lib/live-photo";
 import { filterControls, filterPresets, neutralParams, type FilterParams } from "@/lib/filters";
 import {
@@ -118,7 +122,12 @@ export function PhotoBooth() {
     key: "",
     frames: [],
   });
-  const [isExportingLive, setIsExportingLive] = useState(false);
+  const [exportingLiveId, setExportingLiveId] = useState<string | null>(null);
+  const [gifEstimate, setGifEstimate] = useState<{
+    options: StripOptions;
+    frames: (WrappedCanvas[] | null)[];
+    sizes: Record<string, number>;
+  } | null>(null);
   const [hoverPhotoId, setHoverPhotoId] = useState<string | null>(null);
 
   const previewCanvasRef = useRef<HTMLCanvasElement>(null);
@@ -259,6 +268,30 @@ export function PhotoBooth() {
       cancelled = true;
     };
   }, [phase, hasLiveSlots, slotPhotos, slotKey]);
+
+  useEffect(() => {
+    if (phase !== "result" || !liveFrames) {
+      return;
+    }
+    let cancelled = false;
+    const timer = setTimeout(async () => {
+      const sizes: Record<string, number> = {};
+      for (const preset of gifPresets) {
+        const size = await estimateGifSize(stripOptions, liveFrames, preset).catch(() => null);
+        if (cancelled) {
+          return;
+        }
+        if (size !== null) {
+          sizes[preset.id] = size;
+        }
+      }
+      setGifEstimate({ options: stripOptions, frames: liveFrames, sizes });
+    }, 600);
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [phase, liveFrames, stripOptions]);
 
   useEffect(() => {
     const canvas = liveCanvasRef.current;
@@ -555,19 +588,28 @@ export function PhotoBooth() {
     }, "image/png");
   }
 
-  async function downloadLiveStrip() {
+  async function downloadLiveStrip(target: LiveStripTarget) {
     if (!liveFrames) {
       return;
     }
-    setIsExportingLive(true);
+    const isVideo = target === "mp4";
+    setExportingLiveId(isVideo ? "mp4" : target.id);
     try {
-      downloadBlob(await exportLiveStrip(stripOptions, liveFrames), `memories-${capturedAt}-strip-live.mp4`);
+      downloadBlob(
+        await exportLiveStrip(stripOptions, liveFrames, target),
+        `memories-${capturedAt}-strip-live${isVideo ? ".mp4" : `-${target.id}.gif`}`,
+      );
     } catch {
-      setLiveError("Gagal membuat video strip live photo");
+      setLiveError(`Gagal membuat ${isVideo ? "video" : "GIF"} strip live photo`);
     } finally {
-      setIsExportingLive(false);
+      setExportingLiveId(null);
     }
   }
+
+  const gifSizes =
+    gifEstimate && gifEstimate.options === stripOptions && gifEstimate.frames === liveFrames
+      ? gifEstimate.sizes
+      : null;
 
   const rangeControls = (keys?: (keyof FilterParams)[]) =>
     filterControls
@@ -964,12 +1006,35 @@ export function PhotoBooth() {
                     )}
                     <button
                       type="button"
-                      disabled={!liveFrames || isExportingLive}
-                      onClick={downloadLiveStrip}
-                      className="h-12 w-60 rounded-full border-2 border-accent text-base font-semibold text-accent transition-colors hover:bg-accent/5 disabled:opacity-50"
+                      disabled={!liveFrames || exportingLiveId !== null}
+                      onClick={() => downloadLiveStrip("mp4")}
+                      className="flex h-14 w-72 flex-col items-center justify-center rounded-full border-2 border-accent bg-accent text-white transition-opacity hover:opacity-90 disabled:opacity-50"
                     >
-                      {isExportingLive ? "Membuat video..." : "Unduh Strip Live (MP4)"}
+                      <span className="text-base leading-tight font-semibold">
+                        {exportingLiveId === "mp4" ? "Membuat video..." : "Unduh Video (MP4)"}
+                      </span>
+                      <span className="text-[11px] leading-tight opacity-80">Disarankan</span>
                     </button>
+                    <div className="flex flex-col items-center gap-2">
+                      <div className="flex gap-2">
+                        {gifPresets.map((preset: GifPreset) => (
+                          <button
+                            key={preset.id}
+                            type="button"
+                            disabled={!liveFrames || exportingLiveId !== null}
+                            onClick={() => downloadLiveStrip(preset)}
+                            className="flex h-14 w-24 flex-col items-center justify-center rounded-2xl border-2 border-accent text-accent transition-colors hover:bg-accent/5 disabled:opacity-50"
+                          >
+                            <span className="text-sm leading-tight font-semibold">
+                              {exportingLiveId === preset.id ? "Membuat..." : `GIF ${preset.label}`}
+                            </span>
+                            <span className="text-[11px] leading-tight opacity-70">
+                              {gifSizes?.[preset.id] ? `~${formatBytes(gifSizes[preset.id])}` : "Menghitung..."}
+                            </span>
+                          </button>
+                        ))}
+                      </div>
+                    </div>
                   </div>
                 )}
                 {liveError && <p className="text-xs text-red-500">{liveError}</p>}
