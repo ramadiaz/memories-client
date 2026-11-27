@@ -1,9 +1,9 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useCamera } from "@/hooks/use-camera";
 import { captureRawPhoto } from "@/lib/capture-photo";
-import { composeStrip } from "@/lib/compose-strip";
+import { composeStrip, getFrameGeometry } from "@/lib/compose-strip";
 import { filterControls, filterPresets, neutralParams, type FilterParams } from "@/lib/filters";
 import {
   defaultFrameStyle,
@@ -20,18 +20,25 @@ import { createFilterRenderer } from "@/lib/webgl-filter";
 const timerOptions = [3, 5, 10];
 const previewWidth = 960;
 const glowControlKeys: (keyof FilterParams)[] = ["glow", "brightness", "saturation"];
+const photoDragType = "application/x-memories-photo";
 const rainbowGradient =
   "conic-gradient(#f87171, #fde047, #4ade80, #38bdf8, #a78bfa, #f472b6, #f87171)";
 
 type PanelId = "grid" | "effect" | "glow";
-type Slot = Photo | null;
 
-function emptySlots(count: number): Slot[] {
-  return Array.from({ length: count }, () => null);
+function releasePhotos(photos: Photo[]) {
+  photos.forEach((photo) => URL.revokeObjectURL(photo.url));
 }
 
-function releasePhotos(slots: Slot[]) {
-  slots.forEach((slot) => slot && URL.revokeObjectURL(slot.url));
+function resolveSlotIds(rawIds: (string | null)[], photos: Photo[], slotCount: number) {
+  const photoIds = new Set(photos.map((photo) => photo.id));
+  const kept = Array.from({ length: slotCount }, (_, index) => {
+    const id = rawIds[index];
+    return id && photoIds.has(id) ? id : null;
+  });
+  const used = new Set(kept);
+  const unused = photos.filter((photo) => !used.has(photo.id));
+  return kept.map((id) => id ?? unused.shift()?.id ?? null);
 }
 
 const toolButtons: { id: PanelId; label: string; icon: React.ReactNode }[] = [
@@ -73,7 +80,10 @@ export function PhotoBooth() {
   const [timerSeconds, setTimerSeconds] = useState(3);
   const [presetId, setPresetId] = useState("original");
   const [params, setParams] = useState<FilterParams>(neutralParams);
-  const [slots, setSlots] = useState<Slot[]>(() => emptySlots(layouts[2].columns * layouts[2].rows));
+  const [photos, setPhotos] = useState<Photo[]>([]);
+  const [slotIds, setSlotIds] = useState<(string | null)[]>([]);
+  const [activeSlot, setActiveSlot] = useState(0);
+  const [dragSlot, setDragSlot] = useState<number | null>(null);
   const [activePanel, setActivePanel] = useState<PanelId | null>(null);
   const [frameStyle, setFrameStyle] = useState<FrameStyle>(defaultFrameStyle);
   const [framePresetId, setFramePresetId] = useState("classic");
@@ -87,17 +97,39 @@ export function PhotoBooth() {
   const previewCanvasRef = useRef<HTMLCanvasElement>(null);
   const resultCanvasRef = useRef<HTMLCanvasElement>(null);
   const paramsRef = useRef(params);
+  const photosRef = useRef<Photo[]>([]);
   const shootingRef = useRef(false);
 
   const { videoRef, status, retry } = useCamera(phase === "capture");
   const slotCount = layout.columns * layout.rows;
   const isShooting = shootingIndex !== null;
-  const isComplete = slots.every(Boolean);
+  const hasEnoughPhotos = photos.length >= slotCount;
+  const isAppending = shootingIndex !== null && shootingIndex >= photos.length;
+  const tileCount = Math.max(slotCount, photos.length + (isAppending ? 1 : 0));
+  const activeSlotIndex = Math.min(activeSlot, slotCount - 1);
+  const frameGeometry = useMemo(() => getFrameGeometry(layout, frameStyle), [layout, frameStyle]);
   const previewMaxWidth = Math.min(720, Math.round(540 * layout.aspect));
+
+  const resolvedSlotIds = useMemo(
+    () => resolveSlotIds(slotIds, photos, slotCount),
+    [slotIds, photos, slotCount],
+  );
+  const slotPhotos = useMemo(
+    () =>
+      resolvedSlotIds.flatMap((id) => {
+        const photo = photos.find((item) => item.id === id);
+        return photo ? [photo] : [];
+      }),
+    [resolvedSlotIds, photos],
+  );
 
   useEffect(() => {
     paramsRef.current = params;
   }, [params]);
+
+  useEffect(() => {
+    photosRef.current = photos;
+  }, [photos]);
 
   const shootRef = useRef(shoot);
 
@@ -109,7 +141,7 @@ export function PhotoBooth() {
     if (phase !== "capture" || status !== "ready" || retakeIndex === null || shootingRef.current) {
       return;
     }
-    shootRef.current([retakeIndex], true);
+    shootRef.current(1, retakeIndex, true);
   }, [phase, status, retakeIndex]);
 
   useEffect(() => {
@@ -139,14 +171,14 @@ export function PhotoBooth() {
       return;
     }
     composeStrip(canvas, {
-      photos: slots.filter((slot): slot is Photo => slot !== null),
+      photos: slotPhotos,
       layout,
       params,
       frameStyle,
       stickerEmojis: stickerPacks.find((pack) => pack.id === stickerPackId)?.emojis ?? [],
       capturedAt,
     });
-  }, [phase, slots, layout, params, frameStyle, stickerPackId, capturedAt]);
+  }, [phase, slotPhotos, layout, params, frameStyle, stickerPackId, capturedAt]);
 
   function updateFrameStyle(patch: Partial<FrameStyle>) {
     const isShapeChange = Object.keys(patch).some(
@@ -170,9 +202,7 @@ export function PhotoBooth() {
   }
 
   function selectLayout(nextLayout: (typeof layouts)[number]) {
-    releasePhotos(slots);
     setLayout(nextLayout);
-    setSlots(emptySlots(nextLayout.columns * nextLayout.rows));
     setActivePanel(null);
   }
 
@@ -190,7 +220,7 @@ export function PhotoBooth() {
     setParams((current) => ({ ...current, [key]: value }));
   }
 
-  async function shoot(indices: number[], returnToResult = false) {
+  async function shoot(count: number, replaceIndex: number | null, returnToResult = false) {
     const video = videoRef.current;
     if (!video || shootingRef.current) {
       return;
@@ -199,11 +229,11 @@ export function PhotoBooth() {
     shootingRef.current = true;
     setActivePanel(null);
 
-    for (const index of indices) {
+    for (let step = 0; step < count; step++) {
       if (!shootingRef.current) {
         break;
       }
-      setShootingIndex(index);
+      setShootingIndex(replaceIndex ?? photosRef.current.length);
       for (let remaining = timerSeconds; remaining > 0 && shootingRef.current; remaining--) {
         setCountdown(remaining);
         await new Promise((resolve) => setTimeout(resolve, 1000));
@@ -215,15 +245,29 @@ export function PhotoBooth() {
       setIsFlashing(true);
       setTimeout(() => setIsFlashing(false), 150);
       const photo = await captureRawPhoto(video, true);
-      setSlots((current) => {
+      setPhotos((current) => {
+        if (replaceIndex === null) {
+          return [...current, photo];
+        }
         const next = [...current];
-        const previous = next[index];
+        const previous = next[replaceIndex];
         if (previous) {
           URL.revokeObjectURL(previous.url);
         }
-        next[index] = photo;
+        next[replaceIndex] = photo;
         return next;
       });
+      if (replaceIndex !== null) {
+        setSlotIds((current) => {
+          const next = [...resolveSlotIds(current, photosRef.current, slotCount)];
+          const replacedId = photosRef.current[replaceIndex]?.id;
+          const slotIndex = next.indexOf(replacedId ?? null);
+          if (slotIndex >= 0) {
+            next[slotIndex] = photo.id;
+          }
+          return next;
+        });
+      }
     }
 
     shootingRef.current = false;
@@ -235,8 +279,8 @@ export function PhotoBooth() {
     }
   }
 
-  function startRetake(index: number) {
-    setRetakeIndex(index);
+  function startRetake(photoIndex: number) {
+    setRetakeIndex(photoIndex);
     setPhase("capture");
   }
 
@@ -246,32 +290,110 @@ export function PhotoBooth() {
     setPhase("result");
   }
 
-  function handlePrimaryAction() {
-    if (isComplete) {
-      setCapturedAt(new Date().getTime());
-      setPhase("result");
+  function finishCapture() {
+    setCapturedAt(new Date().getTime());
+    setSlotIds(resolveSlotIds([], photos, slotCount));
+    setActiveSlot(0);
+    setPhase("result");
+  }
+
+  function assignPhotoToSlot(photoId: string, slotIndex: number) {
+    setSlotIds((current) => {
+      const next = [...resolveSlotIds(current, photos, slotCount)];
+      const existingIndex = next.indexOf(photoId);
+      const previousId = next[slotIndex];
+      if (existingIndex >= 0 && existingIndex !== slotIndex) {
+        next[existingIndex] = previousId;
+      }
+      next[slotIndex] = photoId;
+      return next;
+    });
+  }
+
+  function pickPhotoForSlot(photoId: string) {
+    assignPhotoToSlot(photoId, activeSlotIndex);
+    setActiveSlot((activeSlotIndex + 1) % slotCount);
+  }
+
+  function startPhotoDrag(event: React.DragEvent, photoId: string) {
+    event.dataTransfer.setData(photoDragType, photoId);
+    event.dataTransfer.effectAllowed = "move";
+  }
+
+  function findSlotAt(event: React.DragEvent) {
+    const canvas = resultCanvasRef.current;
+    if (!canvas) {
+      return 0;
+    }
+    const rect = canvas.getBoundingClientRect();
+    const pointX = ((event.clientX - rect.left) / rect.width) * frameGeometry.width;
+    const pointY = ((event.clientY - rect.top) / rect.height) * frameGeometry.height;
+    let nearestIndex = 0;
+    let nearestDistance = Infinity;
+    frameGeometry.slots.forEach((slot, index) => {
+      const distance = Math.hypot(
+        pointX - (slot.x + frameGeometry.slotWidth / 2),
+        pointY - (slot.y + frameGeometry.slotHeight / 2),
+      );
+      if (distance < nearestDistance) {
+        nearestDistance = distance;
+        nearestIndex = index;
+      }
+    });
+    return nearestIndex;
+  }
+
+  function handleDragOverTarget(event: React.DragEvent, slotIndex: number | "frame") {
+    if (!event.dataTransfer.types.includes(photoDragType)) {
       return;
     }
-    shoot(slots.flatMap((slot, index) => (slot ? [] : [index])));
+    event.preventDefault();
+    event.dataTransfer.dropEffect = "move";
+    const targetIndex = slotIndex === "frame" ? findSlotAt(event) : slotIndex;
+    if (targetIndex !== dragSlot) {
+      setDragSlot(targetIndex);
+    }
+  }
+
+  function handleDropOnTarget(event: React.DragEvent, slotIndex: number | "frame") {
+    const photoId = event.dataTransfer.getData(photoDragType);
+    setDragSlot(null);
+    if (!photoId) {
+      return;
+    }
+    event.preventDefault();
+    const targetIndex = slotIndex === "frame" ? findSlotAt(event) : slotIndex;
+    assignPhotoToSlot(photoId, targetIndex);
+    setActiveSlot(targetIndex);
+  }
+
+  function deletePhoto(photoId: string) {
+    const target = photos.find((photo) => photo.id === photoId);
+    if (!target || photos.length <= slotCount) {
+      return;
+    }
+    URL.revokeObjectURL(target.url);
+    setPhotos((current) => current.filter((photo) => photo.id !== photoId));
+    setSlotIds((current) => current.map((id) => (id === photoId ? null : id)));
   }
 
   async function handleUpload(files: FileList | null) {
     if (!files || files.length === 0) {
       return;
     }
-    releasePhotos(slots);
-    const next = emptySlots(slotCount);
-    const selectedFiles = Array.from(files).slice(0, slotCount);
-    for (let index = 0; index < selectedFiles.length; index++) {
-      const bitmap = await createImageBitmap(selectedFiles[index]);
-      next[index] = await captureRawPhoto(bitmap, false);
+    const uploaded: Photo[] = [];
+    for (const file of Array.from(files)) {
+      const bitmap = await createImageBitmap(file);
+      uploaded.push(await captureRawPhoto(bitmap, false));
     }
-    setSlots(next);
+    setPhotos((current) => [...current, ...uploaded]);
   }
 
   function retakeAll() {
-    releasePhotos(slots);
-    setSlots(emptySlots(slotCount));
+    releasePhotos(photos);
+    setPhotos([]);
+    setSlotIds([]);
+    setActiveSlot(0);
     setPhase("capture");
   }
 
@@ -308,8 +430,6 @@ export function PhotoBooth() {
           />
         </label>
       ));
-
-  const photoCount = slots.filter(Boolean).length;
 
   const layoutButtons = (
     onSelect: (item: (typeof layouts)[number]) => void,
@@ -507,26 +627,35 @@ export function PhotoBooth() {
               {isFlashing && <div className="absolute inset-0 bg-white" />}
             </div>
 
-            <div className="flex flex-wrap justify-center gap-2 xl:absolute xl:top-15 xl:left-full xl:ml-6 xl:w-32 xl:flex-col xl:flex-nowrap">
-              {slots.map((slot, index) => (
-                <button
-                  key={index}
-                  type="button"
-                  disabled={isShooting || status !== "ready"}
-                  onClick={() => shoot([index])}
-                  title={slot ? "Klik untuk memotret ulang" : "Klik untuk memotret"}
-                  style={{
-                    aspectRatio: layout.aspect,
-                    backgroundImage: slot ? `url(${slot.url})` : undefined,
-                  }}
-                  className={`w-24 rounded-lg border-2 bg-black/6 bg-cover bg-center transition-colors xl:w-full ${
-                    shootingIndex === index ? "border-accent" : "border-transparent hover:border-black/30"
-                  }`}
-                />
-              ))}
+            <div className="flex flex-wrap justify-center gap-2 xl:absolute xl:top-15 xl:left-full xl:ml-6 xl:max-h-150 xl:w-32 xl:flex-col xl:flex-nowrap xl:overflow-y-auto">
+              {Array.from({ length: tileCount }, (_, index) => {
+                const photo = photos[index];
+                return (
+                  <button
+                    key={photo?.id ?? `empty-${index}`}
+                    type="button"
+                    disabled={isShooting || status !== "ready"}
+                    onClick={() => shoot(1, photo ? index : null)}
+                    title={photo ? "Klik untuk memotret ulang" : "Klik untuk memotret"}
+                    style={{
+                      aspectRatio: layout.aspect,
+                      backgroundImage: photo ? `url(${photo.url})` : undefined,
+                    }}
+                    className={`relative w-24 shrink-0 rounded-lg border-2 bg-black/6 bg-cover bg-center transition-colors xl:w-full ${
+                      shootingIndex === index ? "border-accent" : "border-transparent hover:border-black/30"
+                    }`}
+                  >
+                    {index >= slotCount && (
+                      <span className="absolute top-1 left-1 rounded-full bg-white/90 px-1.5 text-[10px] font-semibold text-black/60">
+                        Cadangan
+                      </span>
+                    )}
+                  </button>
+                );
+              })}
             </div>
 
-            <div className="flex justify-center pt-2">
+            <div className="flex flex-col items-center gap-3 pt-2">
               {retakeIndex !== null ? (
                 <button
                   type="button"
@@ -545,20 +674,40 @@ export function PhotoBooth() {
                 >
                   Batalkan
                 </button>
+              ) : hasEnoughPhotos ? (
+                <>
+                  <button
+                    type="button"
+                    onClick={finishCapture}
+                    className="flex h-15 w-80 items-center justify-center rounded-full border-2 border-accent bg-accent text-lg font-semibold text-white transition-opacity hover:opacity-90"
+                  >
+                    Berikutnya ({photos.length} foto)
+                  </button>
+                  <button
+                    type="button"
+                    disabled={status !== "ready"}
+                    onClick={() => shoot(1, null)}
+                    className="flex h-12 w-80 items-center justify-center gap-2 rounded-full border-2 border-accent text-base font-semibold text-accent transition-colors hover:bg-accent/5 disabled:opacity-50"
+                  >
+                    <svg viewBox="0 0 24 24" className="size-5" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+                      <path d="M4 8h3l2-3h6l2 3h3v11H4z" />
+                      <circle cx="12" cy="13" r="3.5" />
+                    </svg>
+                    Tambah Foto
+                  </button>
+                </>
               ) : (
                 <button
                   type="button"
                   disabled={status !== "ready"}
-                  onClick={handlePrimaryAction}
+                  onClick={() => shoot(slotCount - photos.length, null)}
                   className="flex h-15 w-80 items-center justify-center gap-2 rounded-full border-2 border-accent bg-accent text-lg font-semibold text-white transition-opacity hover:opacity-90 disabled:opacity-50"
                 >
-                  {!isComplete && (
-                    <svg viewBox="0 0 24 24" className="size-6" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
-                      <path d="M4 8h3l2-3h6l2 3h3v11H4z" />
-                      <circle cx="12" cy="13" r="3.5" />
-                    </svg>
-                  )}
-                  {isComplete ? "Berikutnya" : "Mulai Foto"}
+                  <svg viewBox="0 0 24 24" className="size-6" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+                    <path d="M4 8h3l2-3h6l2 3h3v11H4z" />
+                    <circle cx="12" cy="13" r="3.5" />
+                  </svg>
+                  Mulai Foto
                 </button>
               )}
             </div>
@@ -567,51 +716,143 @@ export function PhotoBooth() {
           <div className="flex w-full flex-col items-center gap-10">
             <h1 className="text-2xl font-semibold text-black">Photo Booth Online</h1>
             <div className="flex w-full flex-col items-center gap-10 lg:flex-row lg:items-start lg:justify-center lg:gap-16">
-              <canvas
-                ref={resultCanvasRef}
-                className="block h-auto max-h-150 w-auto max-w-full drop-shadow-xl"
-              />
+              <div
+                className="relative max-w-full"
+                onDragOver={(event) => handleDragOverTarget(event, "frame")}
+                onDragLeave={() => setDragSlot(null)}
+                onDrop={(event) => handleDropOnTarget(event, "frame")}
+              >
+                <canvas
+                  ref={resultCanvasRef}
+                  className="block h-auto max-h-150 w-auto max-w-full drop-shadow-xl"
+                />
+                {dragSlot !== null && frameGeometry.slots[dragSlot] && (
+                  <div
+                    className="pointer-events-none absolute border-4 border-dashed border-accent bg-accent/20"
+                    style={{
+                      left: `${(frameGeometry.slots[dragSlot].x / frameGeometry.width) * 100}%`,
+                      top: `${(frameGeometry.slots[dragSlot].y / frameGeometry.height) * 100}%`,
+                      width: `${(frameGeometry.slotWidth / frameGeometry.width) * 100}%`,
+                      height: `${(frameGeometry.slotHeight / frameGeometry.height) * 100}%`,
+                      borderRadius: frameStyle.photoRadius / 4,
+                    }}
+                  />
+                )}
+              </div>
 
               <div className="flex w-full max-w-xl flex-col gap-8">
                 <div>
-                  <div className="mb-4 text-center text-sm font-medium text-black/80">Foto</div>
+                  <div className="mb-4 text-center text-sm font-medium text-black/80">Slot kisi</div>
                   <div className="flex flex-wrap justify-center gap-3">
-                    {slots.slice(0, slotCount).map((slot, index) => (
-                      <button
-                        key={slot?.id ?? index}
-                        type="button"
-                        onClick={() => startRetake(index)}
-                        title="Klik untuk memotret ulang foto ini"
-                        style={{
-                          aspectRatio: layout.aspect,
-                          backgroundImage: slot ? `url(${slot.url})` : undefined,
-                        }}
-                        className="group relative w-28 overflow-hidden rounded-xl border-2 border-transparent bg-black/6 bg-cover bg-center transition-colors hover:border-accent"
-                      >
-                        <span className="absolute inset-0 flex flex-col items-center justify-center gap-1 bg-black/45 text-xs font-medium text-white opacity-0 transition-opacity group-hover:opacity-100">
-                          <svg viewBox="0 0 24 24" className="size-5" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
-                            <path d="M4 8h3l2-3h6l2 3h3v11H4z" />
-                            <circle cx="12" cy="13" r="3.5" />
-                          </svg>
-                          Foto ulang
-                        </span>
-                        <span className="absolute top-1 left-1 flex size-5 items-center justify-center rounded-full bg-white/90 text-[10px] font-semibold text-black/70">
-                          {index + 1}
-                        </span>
-                      </button>
-                    ))}
+                    {resolvedSlotIds.map((id, index) => {
+                      const photo = photos.find((item) => item.id === id);
+                      return (
+                        <button
+                          key={index}
+                          type="button"
+                          onClick={() => setActiveSlot(index)}
+                          onDragOver={(event) => handleDragOverTarget(event, index)}
+                          onDragLeave={() => setDragSlot(null)}
+                          onDrop={(event) => handleDropOnTarget(event, index)}
+                          title="Pilih slot ini, lalu klik foto di bawah untuk menggantinya"
+                          style={{
+                            aspectRatio: layout.aspect,
+                            backgroundImage: photo ? `url(${photo.url})` : undefined,
+                          }}
+                          className={`relative w-24 overflow-hidden rounded-xl border-2 bg-black/6 bg-cover bg-center transition-colors ${
+                            dragSlot === index
+                              ? "border-accent bg-accent/20"
+                              : activeSlotIndex === index
+                                ? "border-accent ring-2 ring-accent/30"
+                                : "border-transparent hover:border-black/30"
+                          }`}
+                        >
+                          <span className="absolute top-1 left-1 flex size-5 items-center justify-center rounded-full bg-white/90 text-[10px] font-semibold text-black/70">
+                            {index + 1}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                <div>
+                  <div className="mb-1 text-center text-sm font-medium text-black/80">
+                    Semua foto ({photos.length})
+                  </div>
+                  <p className="mb-4 text-center text-xs text-black/50">
+                    Seret foto ke frame atau ke slot, atau klik untuk dipakai di slot {activeSlotIndex + 1}.
+                  </p>
+                  <div className="flex flex-wrap justify-center gap-3">
+                    {photos.map((photo, index) => {
+                      const usedAt = resolvedSlotIds.indexOf(photo.id);
+                      return (
+                        <div key={photo.id} className="group relative w-28">
+                          <button
+                            type="button"
+                            draggable
+                            onDragStart={(event) => startPhotoDrag(event, photo.id)}
+                            onDragEnd={() => setDragSlot(null)}
+                            onClick={() => pickPhotoForSlot(photo.id)}
+                            title={`Seret ke frame, atau klik untuk dipakai di slot ${activeSlotIndex + 1}`}
+                            style={{
+                              aspectRatio: layout.aspect,
+                              backgroundImage: `url(${photo.url})`,
+                            }}
+                            className={`block w-full cursor-grab overflow-hidden rounded-xl border-2 bg-black/6 bg-cover bg-center transition-colors active:cursor-grabbing ${
+                              usedAt >= 0 ? "border-accent" : "border-transparent hover:border-black/30"
+                            }`}
+                          >
+                            <span className="absolute top-1 left-1 flex size-5 items-center justify-center rounded-full bg-white/90 text-[10px] font-semibold text-black/70">
+                              {index + 1}
+                            </span>
+                            {usedAt >= 0 && (
+                              <span className="absolute right-1 bottom-1 rounded-full bg-accent px-1.5 text-[10px] font-semibold text-white">
+                                Slot {usedAt + 1}
+                              </span>
+                            )}
+                          </button>
+                          <div className="absolute top-1 right-1 flex gap-1 opacity-0 transition-opacity group-hover:opacity-100">
+                            <button
+                              type="button"
+                              onClick={() => startRetake(index)}
+                              title="Potret ulang foto ini"
+                              aria-label={`Potret ulang foto ${index + 1}`}
+                              className="flex size-6 items-center justify-center rounded-full bg-white/90 text-black/70 hover:text-accent"
+                            >
+                              <svg viewBox="0 0 24 24" className="size-3.5" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                                <path d="M4 8h3l2-3h6l2 3h3v11H4z" />
+                                <circle cx="12" cy="13" r="3.5" />
+                              </svg>
+                            </button>
+                            {photos.length > slotCount && (
+                              <button
+                                type="button"
+                                onClick={() => deletePhoto(photo.id)}
+                                title="Hapus foto ini"
+                                aria-label={`Hapus foto ${index + 1}`}
+                                className="flex size-6 items-center justify-center rounded-full bg-white/90 text-black/70 hover:text-red-500"
+                              >
+                                <svg viewBox="0 0 24 24" className="size-3.5" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
+                                  <path d="m6 6 12 12M18 6 6 18" />
+                                </svg>
+                              </button>
+                            )}
+                          </div>
+                        </div>
+                      );
+                    })}
                   </div>
                 </div>
 
                 <div>
                   <div className="mb-4 text-center text-sm font-medium text-black/80">Kisi</div>
                   <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
-                    {layoutButtons(selectResultLayout, photoCount)}
+                    {layoutButtons(selectResultLayout, photos.length)}
                   </div>
-                  {photoCount < Math.max(...layouts.map((item) => item.columns * item.rows)) && (
+                  {photos.length < Math.max(...layouts.map((item) => item.columns * item.rows)) && (
                     <p className="mt-2 text-center text-xs text-black/50">
-                      Kisi dengan jumlah foto lebih banyak dari {photoCount} tidak bisa dipilih. Ambil ulang untuk
-                      memakainya.
+                      Kisi yang butuh lebih dari {photos.length} foto tidak bisa dipilih. Tambah foto untuk memakainya.
                     </p>
                   )}
                 </div>

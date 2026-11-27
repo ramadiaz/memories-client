@@ -11,6 +11,23 @@ const stickerCorners = [
   { x: 0.92, y: 0.9, angle: -0.25 },
 ];
 
+export function getFrameGeometry(layout: Layout, frameStyle: FrameStyle) {
+  const { padding, gap, footerHeight } = frameStyle;
+  const slotWidth = layout.columns === 1 ? 560 : 520;
+  const slotHeight = Math.round(slotWidth / layout.aspect);
+
+  return {
+    width: padding * 2 + layout.columns * slotWidth + (layout.columns - 1) * gap,
+    height: padding * 2 + layout.rows * slotHeight + (layout.rows - 1) * gap + footerHeight,
+    slotWidth,
+    slotHeight,
+    slots: Array.from({ length: layout.columns * layout.rows }, (_, index) => ({
+      x: padding + (index % layout.columns) * (slotWidth + gap),
+      y: padding + Math.floor(index / layout.columns) * (slotHeight + gap),
+    })),
+  };
+}
+
 export function composeStrip(
   target: HTMLCanvasElement,
   options: {
@@ -23,12 +40,12 @@ export function composeStrip(
   },
 ) {
   const { photos, layout, params, frameStyle, stickerEmojis, capturedAt } = options;
-  const { padding, gap, footerHeight } = frameStyle;
-  const slotWidth = layout.columns === 1 ? 560 : 520;
-  const slotHeight = Math.round(slotWidth / layout.aspect);
+  const { footerHeight } = frameStyle;
+  const geometry = getFrameGeometry(layout, frameStyle);
+  const { slotWidth, slotHeight, slots } = geometry;
 
-  target.width = padding * 2 + layout.columns * slotWidth + (layout.columns - 1) * gap;
-  target.height = padding * 2 + layout.rows * slotHeight + (layout.rows - 1) * gap + footerHeight;
+  target.width = geometry.width;
+  target.height = geometry.height;
 
   const context = target.getContext("2d")!;
   context.clearRect(0, 0, target.width, target.height);
@@ -41,12 +58,10 @@ export function composeStrip(
   renderer.canvas.width = slotWidth;
   renderer.canvas.height = slotHeight;
 
-  const slotCount = layout.columns * layout.rows;
-  const usedPhotos = photos.slice(0, slotCount);
+  const usedPhotos = photos.slice(0, slots.length);
 
   usedPhotos.forEach((photo, index) => {
-    const slotLeft = padding + (index % layout.columns) * (slotWidth + gap);
-    const slotTop = padding + Math.floor(index / layout.columns) * (slotHeight + gap);
+    const { x: slotLeft, y: slotTop } = slots[index];
 
     renderer.render(photo.bitmap, params);
     context.save();
@@ -118,8 +133,7 @@ export function composeStrip(
 
   context.font = `96px "Apple Color Emoji", "Segoe UI Emoji", "Noto Color Emoji", sans-serif`;
   usedPhotos.forEach((_, index) => {
-    const slotLeft = padding + (index % layout.columns) * (slotWidth + gap);
-    const slotTop = padding + Math.floor(index / layout.columns) * (slotHeight + gap);
+    const { x: slotLeft, y: slotTop } = slots[index];
 
     [0, 1].forEach((offset) => {
       const corner = stickerCorners[(index * 2 + offset) % stickerCorners.length];
