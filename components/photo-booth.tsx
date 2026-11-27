@@ -2,6 +2,8 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { WrappedCanvas } from "mediabunny";
+import Link from "next/link";
+import { useAuth } from "@/components/auth-provider";
 import { Navbar } from "@/components/navbar";
 import { SegmentedTabs } from "@/components/segmented-tabs";
 import { useCamera } from "@/hooks/use-camera";
@@ -9,6 +11,9 @@ import { useFrameBuffer } from "@/hooks/use-frame-buffer";
 import { captureRawPhoto } from "@/lib/capture-photo";
 import { composeStrip, getFrameGeometry, type StripOptions } from "@/lib/compose-strip";
 import { downloadBlob, formatBytes } from "@/lib/download";
+import { ApiError } from "@/lib/api";
+import { maxRawPhotos } from "@/lib/config";
+import { saveResult } from "@/lib/gallery";
 import {
   clipFps,
   encodeClip,
@@ -119,6 +124,7 @@ const toolButtons: { id: PanelId; label: string; icon: React.ReactNode }[] = [
 ];
 
 export function PhotoBooth() {
+  const { user, openLogin } = useAuth();
   const [phase, setPhase] = useState<BoothPhase>("capture");
   const [layout, setLayout] = useState(layouts[2]);
   const [timerSeconds, setTimerSeconds] = useState(3);
@@ -156,6 +162,9 @@ export function PhotoBooth() {
   const [settingsTab, setSettingsTab] = useState<SettingsTab>("photos");
   const [previewTab, setPreviewTab] = useState<PreviewTab>("static");
   const [toast, setToast] = useState<{ id: number; message: string } | null>(null);
+  const [saveProgress, setSaveProgress] = useState<{ done: number; total: number } | null>(null);
+  const [saveError, setSaveError] = useState<string | null>(null);
+  const [savedOptions, setSavedOptions] = useState<StripOptions | null>(null);
 
   const previewCanvasRef = useRef<HTMLCanvasElement>(null);
   const resultCanvasRef = useRef<HTMLCanvasElement>(null);
@@ -651,6 +660,36 @@ export function PhotoBooth() {
         showToast("Strip foto diunduh");
       }
     }, "image/png");
+  }
+
+  async function saveToGallery() {
+    const canvas = resultCanvasRef.current;
+    if (!user) {
+      openLogin();
+      return;
+    }
+    if (!canvas || saveProgress || exportingLiveId !== null) {
+      return;
+    }
+    setSaveError(null);
+    setSaveProgress({ done: 0, total: 0 });
+    const optionsAtSave = stripOptions;
+    try {
+      const strip = await new Promise<Blob>((resolve, reject) => {
+        canvas.toBlob((blob) => (blob ? resolve(blob) : reject(new Error("Gagal membuat strip"))), "image/png");
+      });
+      const liveStrip = liveFrames ? await exportLiveStrip(optionsAtSave, liveFrames, "mp4") : null;
+      await saveResult(
+        { raws: photos.slice(0, maxRawPhotos).map((photo) => photo.blob), strip, liveStrip },
+        (done, total) => setSaveProgress({ done, total }),
+      );
+      setSavedOptions(optionsAtSave);
+      showToast("Hasil tersimpan di galeri");
+    } catch (error) {
+      setSaveError(error instanceof ApiError || error instanceof Error ? error.message : "Gagal menyimpan, coba lagi");
+    } finally {
+      setSaveProgress(null);
+    }
   }
 
   async function downloadLiveStrip(target: LiveStripTarget) {
@@ -1183,6 +1222,52 @@ export function PhotoBooth() {
                         ))}
                       </div>
                     </>
+                  )}
+
+                  {savedOptions === stripOptions ? (
+                    <Link
+                      href="/galeri"
+                      className="press flex h-12 items-center justify-center gap-2 rounded-full border-2 border-green-600/60 text-sm font-semibold text-green-700 hover:bg-green-50"
+                    >
+                      <svg viewBox="0 0 24 24" className="size-5" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
+                        <path d="m5 12 5 5L20 7" />
+                      </svg>
+                      Tersimpan, buka Galeri
+                    </Link>
+                  ) : (
+                    <button
+                      type="button"
+                      disabled={saveProgress !== null || exportingLiveId !== null || (hasLiveSlots && !liveFrames)}
+                      onClick={saveToGallery}
+                      className="press flex h-12 items-center justify-center gap-2 rounded-full border-2 border-accent text-sm font-semibold text-accent-ink hover:bg-accent/5 disabled:opacity-60"
+                    >
+                      {saveProgress ? (
+                        <svg viewBox="0 0 24 24" className="size-5 animate-spin" fill="none" stroke="currentColor" strokeWidth="3" strokeLinecap="round">
+                          <path d="M12 3a9 9 0 1 0 9 9" />
+                        </svg>
+                      ) : (
+                        <svg viewBox="0 0 24 24" className="size-5" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                          <path d="M5 4h11l3 3v13H5zM8 4v5h7V4M8 20v-6h8v6" />
+                        </svg>
+                      )}
+                      {saveProgress
+                        ? saveProgress.total > 0
+                          ? `Menyimpan ${saveProgress.done}/${saveProgress.total}...`
+                          : "Menyiapkan..."
+                        : user
+                          ? "Simpan ke Galeri"
+                          : "Masuk untuk Simpan"}
+                    </button>
+                  )}
+                  {saveError && (
+                    <p role="alert" className="text-center text-xs text-red-600">
+                      {saveError}{" "}
+                      {saveError.includes("10 sesi") && (
+                        <Link href="/galeri" className="font-semibold underline">
+                          Kelola galeri
+                        </Link>
+                      )}
+                    </p>
                   )}
                 </div>
               </section>

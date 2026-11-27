@@ -7,6 +7,7 @@ import {
   siteTitle,
   siteUrl,
 } from "@/lib/site";
+import { AuthProvider } from "@/components/auth-provider";
 import "./globals.css";
 
 const poppins = Poppins({
@@ -79,7 +80,9 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
       lang="id"
       className={`${poppins.variable} h-full antialiased`}
     >
-      <body className="min-h-full flex flex-col">{children}</body>
+      <body className="min-h-full flex flex-col">
+        <AuthProvider>{children}</AuthProvider>
+      </body>
     </html>
   );
 }
