@@ -1042,7 +1042,7 @@ export function PhotoBooth() {
           <div className="w-full animate-fade-in">
             <div className="mb-5 flex flex-wrap items-end justify-between gap-4">
               <div>
-                <h1 className="text-2xl font-semibold text-black sm:text-3xl">Hasil Foto Kamu</h1>
+                <h2 className="text-2xl font-semibold text-black sm:text-3xl">Hasil Foto Kamu</h2>
                 <p className="mt-1 text-sm text-balance text-black/60">
                   Atur bingkai dan efek sesuai seleramu, lalu unduh hasilnya.
                 </p>
