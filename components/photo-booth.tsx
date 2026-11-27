@@ -2,6 +2,8 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { WrappedCanvas } from "mediabunny";
+import { Navbar } from "@/components/navbar";
+import { SegmentedTabs } from "@/components/segmented-tabs";
 import { useCamera } from "@/hooks/use-camera";
 import { useFrameBuffer } from "@/hooks/use-frame-buffer";
 import { captureRawPhoto } from "@/lib/capture-photo";
@@ -40,6 +42,17 @@ const rainbowGradient =
   "conic-gradient(#f87171, #fde047, #4ade80, #38bdf8, #a78bfa, #f472b6, #f87171)";
 
 type PanelId = "grid" | "effect" | "glow";
+type SettingsTab = "photos" | "frame" | "effects";
+type PreviewTab = "static" | "live";
+
+const settingsTabs: { id: SettingsTab; label: string }[] = [
+  { id: "photos", label: "Foto" },
+  { id: "frame", label: "Bingkai" },
+  { id: "effects", label: "Efek" },
+];
+
+const sectionTitleClass = "text-base font-semibold text-black/85";
+const sectionHintClass = "mt-1 text-xs text-black/55";
 
 function releasePhotos(photos: Photo[]) {
   photos.forEach((photo) => {
@@ -129,10 +142,15 @@ export function PhotoBooth() {
     sizes: Record<string, number>;
   } | null>(null);
   const [hoverPhotoId, setHoverPhotoId] = useState<string | null>(null);
+  const [settingsTab, setSettingsTab] = useState<SettingsTab>("photos");
+  const [previewTab, setPreviewTab] = useState<PreviewTab>("static");
+  const [toast, setToast] = useState<{ id: number; message: string } | null>(null);
 
   const previewCanvasRef = useRef<HTMLCanvasElement>(null);
   const resultCanvasRef = useRef<HTMLCanvasElement>(null);
   const liveCanvasRef = useRef<HTMLCanvasElement>(null);
+  const retakeDialogRef = useRef<HTMLDialogElement>(null);
+  const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const paramsRef = useRef(params);
   const photosRef = useRef<Photo[]>([]);
   const shootingRef = useRef(false);
@@ -233,6 +251,11 @@ export function PhotoBooth() {
   const slotKey = slotPhotos.map((photo) => `${photo.id}:${photo.clip ? 1 : 0}`).join(",");
   const hasLiveSlots = slotPhotos.some((photo) => photo.clip);
   const liveFrames = liveState.key === slotKey ? liveState.frames : null;
+  const activePreview: PreviewTab = hasLiveSlots ? previewTab : "static";
+  const previewTabs: { id: PreviewTab; label: string }[] = [
+    { id: "static", label: "Strip Foto" },
+    { id: "live", label: "Live Strip" },
+  ];
 
   useEffect(() => {
     const canvas = resultCanvasRef.current;
@@ -319,6 +342,22 @@ export function PhotoBooth() {
     frameId = requestAnimationFrame(draw);
     return () => cancelAnimationFrame(frameId);
   }, [phase, hasLiveSlots, liveFrames, stripOptions]);
+
+  function showToast(message: string) {
+    if (toastTimerRef.current) {
+      clearTimeout(toastTimerRef.current);
+    }
+    setToast({ id: new Date().getTime(), message });
+    toastTimerRef.current = setTimeout(() => setToast(null), 2200);
+  }
+
+  function selectStep(nextPhase: BoothPhase) {
+    if (nextPhase === "result" && capturedAt === 0) {
+      finishCapture();
+      return;
+    }
+    setPhase(nextPhase);
+  }
 
   function updateFrameStyle(patch: Partial<FrameStyle>) {
     const isShapeChange = Object.keys(patch).some(
@@ -572,6 +611,7 @@ export function PhotoBooth() {
   }
 
   function retakeAll() {
+    retakeDialogRef.current?.close();
     releasePhotos(photos);
     setPhotos([]);
     setSlotIds([]);
@@ -584,6 +624,7 @@ export function PhotoBooth() {
     resultCanvasRef.current?.toBlob((blob) => {
       if (blob) {
         downloadBlob(blob, `memories-${capturedAt}.png`);
+        showToast("Strip foto diunduh");
       }
     }, "image/png");
   }
@@ -599,6 +640,7 @@ export function PhotoBooth() {
         await exportLiveStrip(stripOptions, liveFrames, target),
         `memories-${capturedAt}-strip-live${isVideo ? ".mp4" : `-${target.id}.gif`}`,
       );
+      showToast(isVideo ? "Video strip diunduh" : `GIF ${target.label} diunduh`);
     } catch {
       setLiveError(`Gagal membuat ${isVideo ? "video" : "GIF"} strip live photo`);
     } finally {
@@ -615,10 +657,10 @@ export function PhotoBooth() {
     filterControls
       .filter((control) => !keys || keys.includes(control.key))
       .map((control) => (
-        <label key={control.key} className="flex flex-col gap-1 text-xs text-black/60">
+        <label key={control.key} className="flex flex-col gap-1.5 text-xs text-black/60">
           <span className="flex justify-between">
             {control.label}
-            <span>{params[control.key].toFixed(2)}</span>
+            <span className="font-medium text-black/70">{params[control.key].toFixed(2)}</span>
           </span>
           <input
             type="range"
@@ -648,10 +690,11 @@ export function PhotoBooth() {
           disabled={isUnavailable}
           title={isUnavailable ? `Butuh ${requiredPhotos} foto, baru ada ${availablePhotos}` : undefined}
           onClick={() => onSelect(item)}
-          className={`flex flex-col items-center gap-2 rounded-xl border px-2 py-3 text-xs font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-40 ${
+          aria-pressed={layout.id === item.id}
+          className={`press flex h-28 flex-col items-center justify-center gap-2 rounded-xl border px-2 text-xs font-medium disabled:cursor-not-allowed disabled:opacity-60 ${
             layout.id === item.id
-              ? "border-accent bg-accent/10 text-accent"
-              : "border-black/12 text-black/70 hover:border-black/40"
+              ? "border-accent bg-accent/10 text-accent-ink"
+              : "border-black/15 text-black/70 enabled:hover:border-black/40"
           }`}
         >
           <span className="flex h-14 w-full items-center justify-center">
@@ -670,6 +713,9 @@ export function PhotoBooth() {
             </span>
           </span>
           {item.label}
+          {isUnavailable && (
+            <span className="-mt-1 text-[11px] font-normal text-black/70">Butuh {requiredPhotos} foto</span>
+          )}
         </button>
       );
     });
@@ -679,10 +725,11 @@ export function PhotoBooth() {
       key={preset.id}
       type="button"
       onClick={() => selectPreset(preset.id)}
-      className={`rounded-full border px-3 py-1.5 text-xs font-medium transition-colors ${
+      aria-pressed={presetId === preset.id}
+      className={`press rounded-full border px-3.5 py-1.5 text-xs font-medium ${
         presetId === preset.id
           ? "border-accent bg-accent text-white"
-          : "border-black/12 text-black/70 hover:border-black/40"
+          : "border-black/15 text-black/70 hover:border-black/40"
       }`}
     >
       {preset.label}
@@ -691,12 +738,14 @@ export function PhotoBooth() {
 
   return (
     <div className="flex min-h-screen flex-col">
-      <header className="flex h-16 items-center gap-2 border-b border-black/10 bg-white/80 px-5 backdrop-blur">
-        <span className="size-7 rounded-lg bg-linear-to-br from-orange-300 via-pink-400 to-violet-500" />
-        <span className="text-xl font-medium text-black/90">Memories</span>
-      </header>
+      <Navbar
+        phase={phase}
+        canOpenResult={photos.length >= slotCount}
+        isBusy={isShooting}
+        onSelectStep={selectStep}
+      />
 
-      <main className="mx-auto flex w-full max-w-6xl flex-1 flex-col items-center px-4 py-8">
+      <main className="mx-auto flex w-full max-w-6xl flex-1 flex-col items-center px-4 py-8 sm:px-6">
         {phase === "capture" ? (
           <div className="relative flex w-full max-w-180 flex-col gap-4">
             <div className="flex items-center justify-between gap-3">
@@ -707,7 +756,7 @@ export function PhotoBooth() {
                     type="button"
                     disabled={isShooting}
                     onClick={() => setTimerSeconds(seconds)}
-                    className={`flex h-11 items-center gap-2 rounded-lg border bg-white/40 px-4 text-base transition-colors disabled:opacity-40 ${
+                    className={`press flex h-11 items-center gap-2 rounded-lg border bg-white/40 px-4 text-base disabled:opacity-40 ${
                       timerSeconds === seconds
                         ? "border-black/80 font-medium text-black/80"
                         : "border-black/12 text-black/65 hover:border-black/40"
@@ -732,9 +781,9 @@ export function PhotoBooth() {
                 disabled={isShooting}
                 onClick={() => setLiveEnabled((current) => !current)}
                 title="Rekam beberapa detik sebelum jepret, seperti Live Photo"
-                className={`flex h-11 items-center gap-2 rounded-lg border px-4 text-base transition-colors disabled:opacity-40 ${
+                className={`press flex h-11 items-center gap-2 rounded-lg border px-4 text-base disabled:opacity-40 ${
                   liveEnabled
-                    ? "border-accent bg-accent/10 font-medium text-accent"
+                    ? "border-accent bg-accent/10 font-medium text-accent-ink"
                     : "border-black/12 bg-white/40 text-black/65 hover:border-black/40"
                 }`}
               >
@@ -746,7 +795,7 @@ export function PhotoBooth() {
                 Live
               </button>
               <label
-                className={`flex h-10 cursor-pointer items-center gap-2 rounded-full border border-accent bg-white/40 px-5 text-sm font-medium text-accent transition-colors hover:bg-accent/5 ${
+                className={`press flex h-10 cursor-pointer items-center gap-2 rounded-full border border-accent bg-white/40 px-5 text-sm font-medium text-accent-ink hover:bg-accent/5 ${
                   isShooting ? "pointer-events-none opacity-40" : ""
                 }`}
               >
@@ -778,9 +827,9 @@ export function PhotoBooth() {
                     key={tool.id}
                     type="button"
                     onClick={() => setActivePanel(activePanel === tool.id ? null : tool.id)}
-                    className={`flex h-16 w-16 flex-col items-center justify-center gap-1.5 rounded-xl border text-xs font-medium transition-colors ${
+                    className={`press flex h-16 w-16 flex-col items-center justify-center gap-1.5 rounded-xl border text-xs font-medium ${
                       activePanel === tool.id
-                        ? "border-accent bg-accent/10 text-accent"
+                        ? "border-accent bg-accent/10 text-accent-ink"
                         : "border-transparent bg-black/6 text-black/80 hover:bg-black/10"
                     }`}
                   >
@@ -836,7 +885,7 @@ export function PhotoBooth() {
                     <button
                       type="button"
                       onClick={retry}
-                      className="rounded-full border border-accent px-4 py-1.5 text-xs font-medium text-accent"
+                      className="rounded-full border border-accent px-4 py-1.5 text-xs font-medium text-accent-ink"
                     >
                       Coba lagi
                     </button>
@@ -902,7 +951,7 @@ export function PhotoBooth() {
                 <button
                   type="button"
                   onClick={pressShutter}
-                  className="flex h-15 w-80 items-center justify-center gap-2 rounded-full border-2 border-accent bg-accent text-lg font-semibold text-white transition-opacity hover:opacity-90"
+                  className="press flex h-15 w-80 animate-pop-in items-center justify-center gap-2 rounded-full border-2 border-accent bg-accent text-lg font-semibold text-white hover:opacity-90"
                 >
                   <svg viewBox="0 0 24 24" className="size-6" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
                     <path d="M4 8h3l2-3h6l2 3h3v11H4z" />
@@ -915,7 +964,7 @@ export function PhotoBooth() {
                 <button
                   type="button"
                   onClick={cancelRetake}
-                  className="flex h-15 w-80 items-center justify-center rounded-full border-2 border-accent text-lg font-semibold text-accent transition-colors hover:bg-accent/5"
+                  className="press flex h-15 w-80 items-center justify-center rounded-full border-2 border-accent text-lg font-semibold text-accent-ink hover:bg-accent/5"
                 >
                   Batalkan
                 </button>
@@ -923,7 +972,7 @@ export function PhotoBooth() {
                 <button
                   type="button"
                   onClick={cancelShooting}
-                  className="flex h-15 w-80 items-center justify-center rounded-full border-2 border-accent text-lg font-semibold text-accent transition-colors hover:bg-accent/5"
+                  className="press flex h-15 w-80 items-center justify-center rounded-full border-2 border-accent text-lg font-semibold text-accent-ink hover:bg-accent/5"
                 >
                   Batalkan
                 </button>
@@ -932,7 +981,7 @@ export function PhotoBooth() {
                   <button
                     type="button"
                     onClick={finishCapture}
-                    className="flex h-15 w-80 items-center justify-center rounded-full border-2 border-accent bg-accent text-lg font-semibold text-white transition-opacity hover:opacity-90"
+                    className="press flex h-15 w-80 items-center justify-center rounded-full border-2 border-accent bg-accent text-lg font-semibold text-white hover:opacity-90"
                   >
                     Berikutnya ({photos.length} foto)
                   </button>
@@ -940,7 +989,7 @@ export function PhotoBooth() {
                     type="button"
                     disabled={status !== "ready"}
                     onClick={() => shoot(1, null)}
-                    className="flex h-12 w-80 items-center justify-center gap-2 rounded-full border-2 border-accent text-base font-semibold text-accent transition-colors hover:bg-accent/5 disabled:opacity-50"
+                    className="press flex h-12 w-80 items-center justify-center gap-2 rounded-full border-2 border-accent text-base font-semibold text-accent-ink hover:bg-accent/5 disabled:opacity-50"
                   >
                     <svg viewBox="0 0 24 24" className="size-5" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
                       <path d="M4 8h3l2-3h6l2 3h3v11H4z" />
@@ -954,7 +1003,7 @@ export function PhotoBooth() {
                   type="button"
                   disabled={status !== "ready"}
                   onClick={() => shoot(slotCount - photos.length, null)}
-                  className="flex h-15 w-80 items-center justify-center gap-2 rounded-full border-2 border-accent bg-accent text-lg font-semibold text-white transition-opacity hover:opacity-90 disabled:opacity-50"
+                  className="press flex h-15 w-80 items-center justify-center gap-2 rounded-full border-2 border-accent bg-accent text-lg font-semibold text-white hover:opacity-90 disabled:opacity-50"
                 >
                   <svg viewBox="0 0 24 24" className="size-6" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
                     <path d="M4 8h3l2-3h6l2 3h3v11H4z" />
@@ -966,402 +1015,576 @@ export function PhotoBooth() {
             </div>
           </div>
         ) : (
-          <div className="flex w-full flex-col items-center gap-10">
-            <h1 className="text-2xl font-semibold text-black">Photo Booth Online</h1>
-            <div className="flex w-full flex-col items-center gap-10 lg:flex-row lg:items-start lg:justify-center lg:gap-16">
-              <div className="flex max-w-full flex-col items-center gap-10">
-                <div
-                  className="relative max-w-full"
-                  onDragOver={(event) => handleDragOverTarget(event, "frame")}
-                  onDragLeave={() => setDragSlot(null)}
-                  onDrop={(event) => handleDropOnTarget(event, "frame")}
-                >
-                  <canvas
-                    ref={resultCanvasRef}
-                    className="block h-auto max-h-150 w-auto max-w-full drop-shadow-xl"
+          <div className="w-full animate-fade-in">
+            <div className="mb-5 flex flex-wrap items-end justify-between gap-4">
+              <div>
+                <h1 className="text-2xl font-semibold text-black sm:text-3xl">Hasil Foto Kamu</h1>
+                <p className="mt-1 text-sm text-balance text-black/60">
+                  Atur bingkai dan efek sesuai seleramu, lalu unduh hasilnya.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => retakeDialogRef.current?.showModal()}
+                className="press flex h-10 items-center gap-2 rounded-full border-2 border-black/15 px-4 text-sm font-semibold text-black/70 hover:border-accent hover:text-accent-ink"
+              >
+                <svg viewBox="0 0 24 24" className="size-4.5" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+                  <path d="M4 12a8 8 0 0 1 14-5.3L20 9M20 4v5h-5M20 12a8 8 0 0 1-14 5.3L4 15M4 20v-5h5" />
+                </svg>
+                Ambil Ulang
+              </button>
+            </div>
+
+            <div className="grid gap-6 lg:grid-cols-12 lg:items-start lg:gap-8">
+              <section
+                aria-label="Pratinjau hasil"
+                className="animate-fade-up rounded-3xl border border-black/8 bg-white p-4 shadow-sm lg:sticky lg:top-24 lg:col-span-5"
+              >
+                {hasLiveSlots && (
+                  <SegmentedTabs
+                    ariaLabel="Jenis pratinjau"
+                    tabs={previewTabs}
+                    value={activePreview}
+                    onChange={setPreviewTab}
                   />
-                  {dragSlot !== null && frameGeometry.slots[dragSlot] && (
-                    <div
-                      className="pointer-events-none absolute border-4 border-dashed border-accent bg-accent/20"
-                      style={{
-                        left: `${(frameGeometry.slots[dragSlot].x / frameGeometry.width) * 100}%`,
-                        top: `${(frameGeometry.slots[dragSlot].y / frameGeometry.height) * 100}%`,
-                        width: `${(frameGeometry.slotWidth / frameGeometry.width) * 100}%`,
-                        height: `${(frameGeometry.slotHeight / frameGeometry.height) * 100}%`,
-                        borderRadius: frameStyle.photoRadius / 4,
-                      }}
+                )}
+
+                <div
+                  className={`flex min-h-72 items-center justify-center rounded-2xl bg-black/4 p-4 ${
+                    hasLiveSlots ? "mt-4" : ""
+                  }`}
+                >
+                  <div
+                    className={`relative max-w-full ${activePreview === "static" ? "" : "hidden"}`}
+                    onDragOver={(event) => handleDragOverTarget(event, "frame")}
+                    onDragLeave={() => setDragSlot(null)}
+                    onDrop={(event) => handleDropOnTarget(event, "frame")}
+                  >
+                    <canvas
+                      ref={resultCanvasRef}
+                      className="block h-auto max-h-[44svh] w-auto max-w-full drop-shadow-xl"
+                    />
+                    {dragSlot !== null && frameGeometry.slots[dragSlot] && (
+                      <div
+                        className="pointer-events-none absolute animate-fade-in border-4 border-dashed border-accent bg-accent/20"
+                        style={{
+                          left: `${(frameGeometry.slots[dragSlot].x / frameGeometry.width) * 100}%`,
+                          top: `${(frameGeometry.slots[dragSlot].y / frameGeometry.height) * 100}%`,
+                          width: `${(frameGeometry.slotWidth / frameGeometry.width) * 100}%`,
+                          height: `${(frameGeometry.slotHeight / frameGeometry.height) * 100}%`,
+                          borderRadius: frameStyle.photoRadius / 4,
+                        }}
+                      />
+                    )}
+                  </div>
+                  {hasLiveSlots && (
+                    <canvas
+                      ref={liveCanvasRef}
+                      className={`block h-auto max-h-[44svh] w-auto max-w-full drop-shadow-xl ${
+                        activePreview === "live" ? "" : "hidden"
+                      }`}
                     />
                   )}
                 </div>
 
-                {hasLiveSlots && (
-                  <div className="flex max-w-full flex-col items-center gap-4">
-                    <div className="text-sm font-medium text-black/80">Live Photo Strip</div>
-                    <canvas
-                      ref={liveCanvasRef}
-                      className="block h-auto max-h-150 w-auto max-w-full drop-shadow-xl"
-                    />
-                    {pendingClips > 0 && (
-                      <p className="text-xs text-black/50">Memproses live photo ({pendingClips})...</p>
-                    )}
-                    <button
-                      type="button"
-                      disabled={!liveFrames || exportingLiveId !== null}
-                      onClick={() => downloadLiveStrip("mp4")}
-                      className="flex h-14 w-72 flex-col items-center justify-center rounded-full border-2 border-accent bg-accent text-white transition-opacity hover:opacity-90 disabled:opacity-50"
-                    >
-                      <span className="text-base leading-tight font-semibold">
+                {pendingClips > 0 && (
+                  <p className="mt-3 flex items-center justify-center gap-2 text-xs text-black/60">
+                    <svg viewBox="0 0 24 24" className="size-3.5 animate-spin" fill="none" stroke="currentColor" strokeWidth="3" strokeLinecap="round">
+                      <path d="M12 3a9 9 0 1 0 9 9" />
+                    </svg>
+                    Memproses live photo ({pendingClips})
+                  </p>
+                )}
+                {liveError && (
+                  <p role="alert" className="mt-3 text-center text-xs text-red-500">
+                    {liveError}
+                  </p>
+                )}
+
+                <div className="mt-4 flex flex-col gap-3">
+                  {activePreview === "static" ? (
+                    <>
+                      <button
+                        type="button"
+                        onClick={download}
+                        className="press flex h-13 items-center justify-center gap-2 rounded-full bg-accent text-base font-semibold text-white hover:opacity-90"
+                      >
+                        <svg viewBox="0 0 24 24" className="size-5" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                          <path d="M12 4v11M7 10l5 5 5-5M4 19h16" />
+                        </svg>
+                        Unduh Strip (PNG)
+                      </button>
+                      <p className="text-center text-xs text-black/50">
+                        {frameGeometry.width} x {frameGeometry.height} px
+                      </p>
+                    </>
+                  ) : (
+                    <>
+                      <button
+                        type="button"
+                        disabled={!liveFrames || exportingLiveId !== null}
+                        onClick={() => downloadLiveStrip("mp4")}
+                        className="press flex h-13 items-center justify-center gap-2 rounded-full bg-accent text-base font-semibold text-white hover:opacity-90 disabled:opacity-60"
+                      >
+                        {exportingLiveId === "mp4" ? (
+                          <svg viewBox="0 0 24 24" className="size-5 animate-spin" fill="none" stroke="currentColor" strokeWidth="3" strokeLinecap="round">
+                            <path d="M12 3a9 9 0 1 0 9 9" />
+                          </svg>
+                        ) : (
+                          <svg viewBox="0 0 24 24" className="size-5" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                            <path d="M12 4v11M7 10l5 5 5-5M4 19h16" />
+                          </svg>
+                        )}
                         {exportingLiveId === "mp4" ? "Membuat video..." : "Unduh Video (MP4)"}
-                      </span>
-                      <span className="text-[11px] leading-tight opacity-80">Disarankan</span>
-                    </button>
-                    <div className="flex flex-col items-center gap-2">
-                      <div className="flex gap-2">
+                        {exportingLiveId !== "mp4" && (
+                          <span className="rounded-full bg-white/25 px-2 py-0.5 text-[11px] font-medium">Disarankan</span>
+                        )}
+                      </button>
+                      <div className="grid grid-cols-3 gap-2">
                         {gifPresets.map((preset: GifPreset) => (
                           <button
                             key={preset.id}
                             type="button"
                             disabled={!liveFrames || exportingLiveId !== null}
                             onClick={() => downloadLiveStrip(preset)}
-                            className="flex h-14 w-24 flex-col items-center justify-center rounded-2xl border-2 border-accent text-accent transition-colors hover:bg-accent/5 disabled:opacity-50"
+                            className="press flex h-14 flex-col items-center justify-center rounded-2xl border-2 border-accent/60 text-accent-ink hover:border-accent hover:bg-accent/5 disabled:opacity-50"
                           >
                             <span className="text-sm leading-tight font-semibold">
                               {exportingLiveId === preset.id ? "Membuat..." : `GIF ${preset.label}`}
                             </span>
-                            <span className="text-[11px] leading-tight opacity-70">
+                            <span className="text-[11px] leading-tight text-black/60">
                               {gifSizes?.[preset.id] ? `~${formatBytes(gifSizes[preset.id])}` : "Menghitung..."}
                             </span>
                           </button>
                         ))}
                       </div>
-                    </div>
-                  </div>
-                )}
-                {liveError && <p className="text-xs text-red-500">{liveError}</p>}
-              </div>
-
-              <div className="flex w-full max-w-xl flex-col gap-8">
-                <div>
-                  <div className="mb-4 text-center text-sm font-medium text-black/80">Slot kisi</div>
-                  <div className="flex flex-wrap justify-center gap-3">
-                    {resolvedSlotIds.map((id, index) => {
-                      const photo = photos.find((item) => item.id === id);
-                      return (
-                        <button
-                          key={index}
-                          type="button"
-                          onClick={() => setActiveSlot(index)}
-                          onDragOver={(event) => handleDragOverTarget(event, index)}
-                          onDragLeave={() => setDragSlot(null)}
-                          onDrop={(event) => handleDropOnTarget(event, index)}
-                          title="Pilih slot ini, lalu klik foto di bawah untuk menggantinya"
-                          style={{
-                            aspectRatio: layout.aspect,
-                            backgroundImage: photo ? `url(${photo.url})` : undefined,
-                          }}
-                          className={`relative w-24 overflow-hidden rounded-xl border-2 bg-black/6 bg-cover bg-center transition-colors ${
-                            dragSlot === index
-                              ? "border-accent bg-accent/20"
-                              : activeSlotIndex === index
-                                ? "border-accent ring-2 ring-accent/30"
-                                : "border-transparent hover:border-black/30"
-                          }`}
-                        >
-                          <span className="absolute top-1 left-1 flex size-5 items-center justify-center rounded-full bg-white/90 text-[10px] font-semibold text-black/70">
-                            {index + 1}
-                          </span>
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
-
-                <div>
-                  <div className="mb-1 text-center text-sm font-medium text-black/80">
-                    Semua foto ({photos.length})
-                  </div>
-                  <p className="mb-4 text-center text-xs text-black/50">
-                    Seret foto ke frame atau ke slot, atau klik untuk dipakai di slot {activeSlotIndex + 1}.
-                  </p>
-                  <div className="flex flex-wrap justify-center gap-3">
-                    {photos.map((photo, index) => {
-                      const usedAt = resolvedSlotIds.indexOf(photo.id);
-                      return (
-                        <div
-                          key={photo.id}
-                          className="group relative w-28"
-                          onMouseEnter={() => setHoverPhotoId(photo.id)}
-                          onMouseLeave={() => setHoverPhotoId(null)}
-                        >
-                          <button
-                            type="button"
-                            draggable
-                            onDragStart={(event) => startPhotoDrag(event, photo.id)}
-                            onDragEnd={() => setDragSlot(null)}
-                            onClick={() => pickPhotoForSlot(photo.id)}
-                            title={`Seret ke frame, atau klik untuk dipakai di slot ${activeSlotIndex + 1}`}
-                            style={{
-                              aspectRatio: layout.aspect,
-                              backgroundImage: `url(${photo.url})`,
-                            }}
-                            className={`relative block w-full cursor-grab overflow-hidden rounded-xl border-2 bg-black/6 bg-cover bg-center transition-colors active:cursor-grabbing ${
-                              usedAt >= 0 ? "border-accent" : "border-transparent hover:border-black/30"
-                            }`}
-                          >
-                            {photo.clip && hoverPhotoId === photo.id && (
-                              <video
-                                src={photo.clip.url}
-                                autoPlay
-                                loop
-                                muted
-                                playsInline
-                                className="pointer-events-none absolute inset-0 size-full object-cover"
-                              />
-                            )}
-                            <span className="absolute top-1 left-1 flex size-5 items-center justify-center rounded-full bg-white/90 text-[10px] font-semibold text-black/70">
-                              {index + 1}
-                            </span>
-                            {usedAt >= 0 && (
-                              <span className="absolute right-1 bottom-1 rounded-full bg-accent px-1.5 text-[10px] font-semibold text-white">
-                                Slot {usedAt + 1}
-                              </span>
-                            )}
-                            {photo.clip && (
-                              <span className="absolute bottom-1 left-1 rounded-full bg-black/60 px-1.5 text-[10px] font-semibold text-white">
-                                LIVE
-                              </span>
-                            )}
-                          </button>
-                          <div className="mt-1.5 flex gap-1">
-                            <button
-                              type="button"
-                              onClick={() => downloadBlob(photo.blob, `memories-foto-${index + 1}.jpg`)}
-                              className="flex-1 rounded-full border border-black/12 py-1 text-[11px] font-medium text-black/70 transition-colors hover:border-accent hover:text-accent"
-                            >
-                              Foto
-                            </button>
-                            <button
-                              type="button"
-                              disabled={!photo.clip}
-                              onClick={() =>
-                                photo.clip && downloadBlob(photo.clip.blob, `memories-live-${index + 1}.mp4`)
-                              }
-                              title={photo.clip ? "Unduh live photo" : "Live photo tidak tersedia"}
-                              className="flex-1 rounded-full border border-black/12 py-1 text-[11px] font-medium text-black/70 transition-colors enabled:hover:border-accent enabled:hover:text-accent disabled:opacity-30"
-                            >
-                              Live
-                            </button>
-                          </div>
-                          <div className="absolute top-1 right-1 flex gap-1 opacity-0 transition-opacity group-hover:opacity-100">
-                            <button
-                              type="button"
-                              onClick={() => startRetake(index)}
-                              title="Potret ulang foto ini"
-                              aria-label={`Potret ulang foto ${index + 1}`}
-                              className="flex size-6 items-center justify-center rounded-full bg-white/90 text-black/70 hover:text-accent"
-                            >
-                              <svg viewBox="0 0 24 24" className="size-3.5" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                                <path d="M4 8h3l2-3h6l2 3h3v11H4z" />
-                                <circle cx="12" cy="13" r="3.5" />
-                              </svg>
-                            </button>
-                            {photos.length > slotCount && (
-                              <button
-                                type="button"
-                                onClick={() => deletePhoto(photo.id)}
-                                title="Hapus foto ini"
-                                aria-label={`Hapus foto ${index + 1}`}
-                                className="flex size-6 items-center justify-center rounded-full bg-white/90 text-black/70 hover:text-red-500"
-                              >
-                                <svg viewBox="0 0 24 24" className="size-3.5" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
-                                  <path d="m6 6 12 12M18 6 6 18" />
-                                </svg>
-                              </button>
-                            )}
-                          </div>
-                        </div>
-                      );
-                    })}
-                  </div>
-                </div>
-
-                <div>
-                  <div className="mb-4 text-center text-sm font-medium text-black/80">Kisi</div>
-                  <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
-                    {layoutButtons(selectResultLayout, photos.length)}
-                  </div>
-                  {photos.length < Math.max(...layouts.map((item) => item.columns * item.rows)) && (
-                    <p className="mt-2 text-center text-xs text-black/50">
-                      Kisi yang butuh lebih dari {photos.length} foto tidak bisa dipilih. Tambah foto untuk memakainya.
-                    </p>
+                    </>
                   )}
                 </div>
+              </section>
 
-                <div>
-                  <div className="mb-4 text-center text-sm font-medium text-black/80">Warna frame</div>
-                  <div className="flex flex-wrap justify-center gap-3.5">
-                    <label
-                      className="relative size-8 shrink-0 cursor-pointer overflow-hidden rounded-full"
-                      style={{ backgroundImage: rainbowGradient }}
-                    >
-                      <input
-                        type="color"
-                        value={frameStyle.color}
-                        onChange={(event) => updateFrameStyle({ color: event.target.value })}
-                        className="absolute inset-0 size-full cursor-pointer opacity-0"
-                      />
-                    </label>
-                    {frameColors.map((color) => (
-                      <button
-                        key={color}
-                        type="button"
-                        aria-label={`Warna frame ${color}`}
-                        onClick={() => updateFrameStyle({ color })}
-                        style={{ backgroundColor: color }}
-                        className={`size-8 shrink-0 rounded-full border border-black/10 ${
-                          frameStyle.color === color ? "ring-2 ring-accent ring-offset-2" : ""
-                        }`}
-                      />
-                    ))}
-                  </div>
+              <section
+                aria-label="Pengaturan hasil"
+                className="animate-fade-up rounded-3xl border border-black/8 bg-white shadow-sm lg:col-span-7"
+                style={{ animationDelay: "80ms" }}
+              >
+                <div className="border-b border-black/5 p-4">
+                  <SegmentedTabs
+                    ariaLabel="Pengaturan hasil"
+                    tabs={settingsTabs}
+                    value={settingsTab}
+                    onChange={setSettingsTab}
+                  />
                 </div>
 
-                <div>
-                  <div className="mb-4 text-center text-sm font-medium text-black/80">Bentuk frame</div>
-                  <div className="flex flex-wrap justify-center gap-2">
-                    {framePresets.map((preset) => (
-                      <button
-                        key={preset.id}
-                        type="button"
-                        onClick={() => selectFramePreset(preset.id)}
-                        className={`rounded-full border px-4 py-1.5 text-xs font-medium transition-colors ${
-                          framePresetId === preset.id
-                            ? "border-accent bg-accent text-white"
-                            : "border-black/12 text-black/70 hover:border-black/40"
-                        }`}
-                      >
-                        {preset.label}
-                      </button>
-                    ))}
-                    {framePresetId === "custom" && (
-                      <span className="rounded-full border border-accent px-4 py-1.5 text-xs font-medium text-accent">
-                        Kustom
-                      </span>
-                    )}
-                  </div>
-                  <details className="mt-4 rounded-xl border border-black/10 bg-white/60">
-                    <summary className="cursor-pointer px-4 py-2.5 text-sm font-medium text-black/70">
-                      Atur frame lanjutan
-                    </summary>
-                    <div className="flex flex-col gap-4 px-4 pb-4">
-                      {frameControls.map((control) => (
-                        <label key={control.key} className="flex flex-col gap-1 text-xs text-black/60">
-                          <span className="flex justify-between">
-                            {control.label}
-                            <span>{frameStyle[control.key]}px</span>
+                <div key={settingsTab} className="flex animate-fade-in flex-col gap-7 p-5">
+                  {settingsTab === "photos" && (
+                    <>
+                      <div>
+                        <h3 className={sectionTitleClass}>Slot di bingkai</h3>
+                        <p className={sectionHintClass}>
+                          Klik slot lalu klik foto, atau seret foto ke bingkai.
+                        </p>
+                        <div className="mt-3 grid grid-cols-4 gap-3 sm:grid-cols-6">
+                          {resolvedSlotIds.map((id, index) => {
+                            const photo = photos.find((item) => item.id === id);
+                            return (
+                              <button
+                                key={index}
+                                type="button"
+                                onClick={() => setActiveSlot(index)}
+                                onDragOver={(event) => handleDragOverTarget(event, index)}
+                                onDragLeave={() => setDragSlot(null)}
+                                onDrop={(event) => handleDropOnTarget(event, index)}
+                                aria-label={`Slot ${index + 1}`}
+                                aria-pressed={activeSlotIndex === index}
+                                style={{
+                                  aspectRatio: layout.aspect,
+                                  backgroundImage: photo ? `url(${photo.url})` : undefined,
+                                }}
+                                className={`press relative w-full overflow-hidden rounded-xl border-2 bg-black/6 bg-cover bg-center ${
+                                  dragSlot === index
+                                    ? "border-accent bg-accent/20"
+                                    : activeSlotIndex === index
+                                      ? "border-accent ring-2 ring-accent/30"
+                                      : "border-transparent hover:border-black/30"
+                                }`}
+                              >
+                                <span className="absolute top-1 left-1 flex size-5 items-center justify-center rounded-full bg-white/90 text-[11px] font-semibold text-black/70">
+                                  {index + 1}
+                                </span>
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+
+                      <div>
+                        <div className="flex items-center justify-between">
+                          <h3 className={sectionTitleClass}>Semua foto</h3>
+                          <span className="rounded-full bg-black/5 px-2.5 py-0.5 text-xs font-medium text-black/60">
+                            {photos.length}
                           </span>
-                          <input
-                            type="range"
-                            min={control.min}
-                            max={control.max}
-                            step={control.step}
-                            value={frameStyle[control.key]}
-                            onChange={(event) =>
-                              updateFrameStyle({ [control.key]: Number(event.target.value) })
-                            }
-                          />
-                        </label>
-                      ))}
-                      <label className="flex items-center justify-between text-xs text-black/60">
-                        Warna garis tepi foto
-                        <input
-                          type="color"
-                          value={frameStyle.photoBorderColor}
-                          onChange={(event) => updateFrameStyle({ photoBorderColor: event.target.value })}
-                          className="size-7 cursor-pointer rounded-full border border-black/10 bg-transparent p-0"
-                        />
-                      </label>
-                      <label className="flex flex-col gap-1 text-xs text-black/60">
-                        Teks bawah
+                        </div>
+                        <div className="mt-3 grid grid-cols-2 gap-3 sm:grid-cols-4">
+                          {photos.map((photo, index) => {
+                            const usedAt = resolvedSlotIds.indexOf(photo.id);
+                            return (
+                              <div
+                                key={photo.id}
+                                className="group flex flex-col gap-2"
+                                onMouseEnter={() => setHoverPhotoId(photo.id)}
+                                onMouseLeave={() => setHoverPhotoId(null)}
+                              >
+                                <div className="relative">
+                                  <button
+                                    type="button"
+                                    draggable
+                                    onDragStart={(event) => startPhotoDrag(event, photo.id)}
+                                    onDragEnd={() => setDragSlot(null)}
+                                    onClick={() => pickPhotoForSlot(photo.id)}
+                                    title={`Seret ke bingkai, atau klik untuk dipakai di slot ${activeSlotIndex + 1}`}
+                                    style={{
+                                      aspectRatio: layout.aspect,
+                                      backgroundImage: `url(${photo.url})`,
+                                    }}
+                                    className={`relative block w-full cursor-grab overflow-hidden rounded-xl border-2 bg-black/6 bg-cover bg-center transition-colors active:cursor-grabbing ${
+                                      usedAt >= 0 ? "border-black/15 hover:border-black/30" : "border-transparent opacity-80 hover:border-black/30 hover:opacity-100"
+                                    }`}
+                                  >
+                                    {photo.clip && hoverPhotoId === photo.id && (
+                                      <video
+                                        src={photo.clip.url}
+                                        autoPlay
+                                        loop
+                                        muted
+                                        playsInline
+                                        className="pointer-events-none absolute inset-0 size-full object-cover"
+                                      />
+                                    )}
+                                    <span className="absolute top-1 left-1 flex size-5 items-center justify-center rounded-full bg-white/90 text-[11px] font-semibold text-black/70">
+                                      {index + 1}
+                                    </span>
+                                    {usedAt >= 0 && (
+                                      <span className="absolute right-1 bottom-1 rounded-full bg-accent px-1.5 text-[10px] font-semibold text-white">
+                                        Slot {usedAt + 1}
+                                      </span>
+                                    )}
+                                    {photo.clip && (
+                                      <span className="absolute bottom-1 left-1 rounded-full bg-black/65 px-1.5 text-[10px] font-semibold text-white">
+                                        LIVE
+                                      </span>
+                                    )}
+                                  </button>
+                                  <div className="absolute top-1 right-1 flex gap-1 opacity-0 transition-opacity group-focus-within:opacity-100 group-hover:opacity-100 pointer-coarse:opacity-100">
+                                    <button
+                                      type="button"
+                                      onClick={() => startRetake(index)}
+                                      title="Potret ulang foto ini"
+                                      aria-label={`Potret ulang foto ${index + 1}`}
+                                      className="press flex size-7 items-center justify-center rounded-full bg-white/95 text-black/70 shadow-sm hover:text-accent-ink"
+                                    >
+                                      <svg viewBox="0 0 24 24" className="size-4" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                                        <path d="M4 8h3l2-3h6l2 3h3v11H4z" />
+                                        <circle cx="12" cy="13" r="3.5" />
+                                      </svg>
+                                    </button>
+                                    {photos.length > slotCount && (
+                                      <button
+                                        type="button"
+                                        onClick={() => deletePhoto(photo.id)}
+                                        title="Hapus foto ini"
+                                        aria-label={`Hapus foto ${index + 1}`}
+                                        className="press flex size-7 items-center justify-center rounded-full bg-white/95 text-black/70 shadow-sm hover:text-red-500"
+                                      >
+                                        <svg viewBox="0 0 24 24" className="size-4" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
+                                          <path d="m6 6 12 12M18 6 6 18" />
+                                        </svg>
+                                      </button>
+                                    )}
+                                  </div>
+                                </div>
+                                <div className="grid grid-cols-2 gap-1.5">
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      downloadBlob(photo.blob, `memories-foto-${index + 1}.jpg`);
+                                      showToast(`Foto ${index + 1} diunduh`);
+                                    }}
+                                    className="press flex h-8 items-center justify-center rounded-full border border-black/15 text-xs font-medium text-black/70 hover:border-accent hover:text-accent-ink"
+                                  >
+                                    Foto
+                                  </button>
+                                  <button
+                                    type="button"
+                                    disabled={!photo.clip}
+                                    onClick={() => {
+                                      if (photo.clip) {
+                                        downloadBlob(photo.clip.blob, `memories-live-${index + 1}.mp4`);
+                                        showToast(`Live photo ${index + 1} diunduh`);
+                                      }
+                                    }}
+                                    title={photo.clip ? "Unduh live photo" : "Live photo tidak tersedia"}
+                                    className="press flex h-8 items-center justify-center rounded-full border border-black/15 text-xs font-medium text-black/70 enabled:hover:border-accent enabled:hover:text-accent-ink disabled:opacity-35"
+                                  >
+                                    Live
+                                  </button>
+                                </div>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    </>
+                  )}
+
+                  {settingsTab === "frame" && (
+                    <>
+                      <div>
+                        <h3 className={sectionTitleClass}>Tata letak</h3>
+                        <div className="mt-3 grid grid-cols-3 gap-2">
+                          {layoutButtons(selectResultLayout, photos.length)}
+                        </div>
+                      </div>
+
+                      <div>
+                        <h3 className={sectionTitleClass}>Warna bingkai</h3>
+                        <div className="mt-3 flex flex-wrap gap-3">
+                          <label
+                            title="Pilih warna sendiri"
+                            className="press relative size-8 shrink-0 cursor-pointer overflow-hidden rounded-full"
+                            style={{ backgroundImage: rainbowGradient }}
+                          >
+                            <input
+                              type="color"
+                              aria-label="Pilih warna bingkai sendiri"
+                              value={frameStyle.color}
+                              onChange={(event) => updateFrameStyle({ color: event.target.value })}
+                              className="absolute inset-0 size-full cursor-pointer opacity-0"
+                            />
+                          </label>
+                          {frameColors.map((color) => (
+                            <button
+                              key={color}
+                              type="button"
+                              aria-label={`Warna bingkai ${color}`}
+                              aria-pressed={frameStyle.color === color}
+                              title={color}
+                              onClick={() => updateFrameStyle({ color })}
+                              style={{ backgroundColor: color }}
+                              className={`press size-8 shrink-0 rounded-full border border-black/25 ${
+                                frameStyle.color === color ? "ring-2 ring-accent ring-offset-2" : ""
+                              }`}
+                            />
+                          ))}
+                        </div>
+                      </div>
+
+                      <div>
+                        <h3 className={sectionTitleClass}>Bentuk bingkai</h3>
+                        <div className="mt-3 flex flex-wrap gap-2">
+                          {framePresets.map((preset) => (
+                            <button
+                              key={preset.id}
+                              type="button"
+                              onClick={() => selectFramePreset(preset.id)}
+                              className={`press rounded-full border px-4 py-1.5 text-xs font-medium ${
+                                framePresetId === preset.id
+                                  ? "border-accent bg-accent text-white"
+                                  : "border-black/15 text-black/70 hover:border-black/40"
+                              }`}
+                            >
+                              {preset.label}
+                            </button>
+                          ))}
+                          {framePresetId === "custom" && (
+                            <span className="animate-pop-in rounded-full border border-accent px-4 py-1.5 text-xs font-medium text-accent-ink">
+                              Kustom
+                            </span>
+                          )}
+                        </div>
+                        <details className="group mt-4 rounded-2xl border border-black/10">
+                          <summary className="flex cursor-pointer list-none items-center justify-between px-4 py-3 text-sm font-medium text-black/70 [&::-webkit-details-marker]:hidden">
+                            Atur bentuk lanjutan
+                            <svg viewBox="0 0 24 24" className="size-4 transition-transform duration-200 group-open:rotate-180" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                              <path d="m6 9 6 6 6-6" />
+                            </svg>
+                          </summary>
+                          <div className="flex flex-col gap-4 px-4 pb-4">
+                            {frameControls.map((control) => (
+                              <label key={control.key} className="flex flex-col gap-1.5 text-xs text-black/60">
+                                <span className="flex justify-between">
+                                  {control.label}
+                                  <span className="font-medium text-black/70">{frameStyle[control.key]}px</span>
+                                </span>
+                                <input
+                                  type="range"
+                                  min={control.min}
+                                  max={control.max}
+                                  step={control.step}
+                                  value={frameStyle[control.key]}
+                                  onChange={(event) =>
+                                    updateFrameStyle({ [control.key]: Number(event.target.value) })
+                                  }
+                                />
+                              </label>
+                            ))}
+                            <label className="flex items-center justify-between text-xs text-black/60">
+                              Warna garis tepi foto
+                              <input
+                                type="color"
+                                value={frameStyle.photoBorderColor}
+                                onChange={(event) => updateFrameStyle({ photoBorderColor: event.target.value })}
+                                className="size-7 cursor-pointer rounded-full border border-black/10 bg-transparent p-0"
+                              />
+                            </label>
+                          </div>
+                        </details>
+                      </div>
+
+                      <div>
+                        <h3 className={sectionTitleClass}>Teks bawah</h3>
                         <input
                           type="text"
+                          aria-label="Teks bawah bingkai"
+                          placeholder="Tulis teks di bawah strip"
                           value={frameStyle.caption}
                           maxLength={32}
                           onChange={(event) => updateFrameStyle({ caption: event.target.value })}
-                          className="rounded-lg border border-black/12 px-3 py-2 text-sm text-black outline-none focus:border-accent"
+                          className="mt-3 h-11 w-full rounded-xl border border-black/15 px-3.5 text-sm text-black outline-none transition-colors placeholder:text-black/35 focus:border-accent"
                         />
-                      </label>
-                      <label className="flex items-center justify-between text-xs text-black/60">
-                        Tampilkan tanggal
-                        <input
-                          type="checkbox"
-                          checked={frameStyle.showDate}
-                          onChange={(event) => updateFrameStyle({ showDate: event.target.checked })}
-                          className="size-4 accent-accent"
-                        />
-                      </label>
-                    </div>
-                  </details>
-                </div>
+                        <div className="mt-3 flex items-center justify-between">
+                          <span className="text-sm text-black/70">Tampilkan tanggal</span>
+                          <button
+                            type="button"
+                            role="switch"
+                            aria-checked={frameStyle.showDate}
+                            aria-label="Tampilkan tanggal"
+                            onClick={() => updateFrameStyle({ showDate: !frameStyle.showDate })}
+                            className={`press relative h-6 w-11 rounded-full ${
+                              frameStyle.showDate ? "bg-accent" : "bg-black/20"
+                            }`}
+                          >
+                            <span
+                              className={`absolute top-0.5 left-0.5 size-5 rounded-full bg-white shadow transition-transform duration-200 ${
+                                frameStyle.showDate ? "translate-x-5" : ""
+                              }`}
+                            />
+                          </button>
+                        </div>
+                      </div>
+                    </>
+                  )}
 
-                <div>
-                  <div className="mb-4 text-center text-sm font-medium text-black/80">Stiker</div>
-                  <div className="grid grid-cols-6 gap-3 sm:grid-cols-9">
-                    <button
-                      type="button"
-                      aria-label="Tanpa stiker"
-                      onClick={() => setStickerPackId(null)}
-                      className={`flex aspect-square items-center justify-center rounded-xl border-2 bg-tile text-black/40 ${
-                        stickerPackId === null ? "border-accent" : "border-transparent"
-                      }`}
-                    >
-                      <svg viewBox="0 0 24 24" className="size-6" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round">
-                        <circle cx="12" cy="12" r="8" />
-                        <path d="m6.5 6.5 11 11" />
-                      </svg>
-                    </button>
-                    {stickerPacks.map((pack) => (
-                      <button
-                        key={pack.id}
-                        type="button"
-                        aria-label={`Stiker ${pack.id}`}
-                        onClick={() => setStickerPackId(pack.id)}
-                        className={`flex aspect-square items-center justify-center rounded-xl border-2 bg-tile text-3xl ${
-                          stickerPackId === pack.id ? "border-accent" : "border-transparent"
-                        }`}
-                      >
-                        {pack.emojis[0]}
-                      </button>
-                    ))}
-                  </div>
-                </div>
+                  {settingsTab === "effects" && (
+                    <>
+                      <div>
+                        <h3 className={sectionTitleClass}>Efek foto</h3>
+                        <div className="mt-3 flex flex-wrap gap-2">{presetButtons}</div>
+                        <details className="group mt-4 rounded-2xl border border-black/10">
+                          <summary className="flex cursor-pointer list-none items-center justify-between px-4 py-3 text-sm font-medium text-black/70 [&::-webkit-details-marker]:hidden">
+                            Atur efek manual
+                            <svg viewBox="0 0 24 24" className="size-4 transition-transform duration-200 group-open:rotate-180" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                              <path d="m6 9 6 6 6-6" />
+                            </svg>
+                          </summary>
+                          <div className="flex flex-col gap-3 px-4 pb-4">{rangeControls()}</div>
+                        </details>
+                      </div>
 
-                <div>
-                  <div className="mb-4 text-center text-sm font-medium text-black/80">Efek</div>
-                  <div className="flex flex-wrap justify-center gap-2">{presetButtons}</div>
+                      <div>
+                        <h3 className={sectionTitleClass}>Stiker</h3>
+                        <div className="mt-3 grid grid-cols-6 gap-2">
+                          <button
+                            type="button"
+                            aria-label="Tanpa stiker"
+                            aria-pressed={stickerPackId === null}
+                            title="Tanpa stiker"
+                            onClick={() => setStickerPackId(null)}
+                            className={`press flex aspect-square items-center justify-center rounded-xl border-2 bg-tile text-black/40 ${
+                              stickerPackId === null ? "border-accent" : "border-transparent hover:border-black/20"
+                            }`}
+                          >
+                            <svg viewBox="0 0 24 24" className="size-5" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round">
+                              <circle cx="12" cy="12" r="8" />
+                              <path d="m6.5 6.5 11 11" />
+                            </svg>
+                          </button>
+                          {stickerPacks.map((pack) => (
+                            <button
+                              key={pack.id}
+                              type="button"
+                              aria-label={`Stiker ${pack.id}`}
+                              aria-pressed={stickerPackId === pack.id}
+                              onClick={() => setStickerPackId(pack.id)}
+                              className={`press flex aspect-square items-center justify-center rounded-xl border-2 bg-tile text-2xl ${
+                                stickerPackId === pack.id ? "border-accent" : "border-transparent hover:border-black/20"
+                              }`}
+                            >
+                              {pack.emojis[0]}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                    </>
+                  )}
                 </div>
-
-                <div className="flex justify-center gap-4">
-                  <button
-                    type="button"
-                    onClick={download}
-                    className="h-15 w-60 rounded-full bg-accent text-xl font-semibold text-white transition-opacity hover:opacity-90"
-                  >
-                    Unduh
-                  </button>
-                  <button
-                    type="button"
-                    onClick={retakeAll}
-                    className="h-15 w-60 rounded-full border-2 border-accent text-xl font-semibold text-accent transition-colors hover:bg-accent/5"
-                  >
-                    Ambil Ulang
-                  </button>
-                </div>
-              </div>
+              </section>
             </div>
           </div>
         )}
       </main>
+
+      <dialog
+        ref={retakeDialogRef}
+        aria-labelledby="retake-title"
+        onClick={(event) => {
+          if (event.target === event.currentTarget) {
+            event.currentTarget.close();
+          }
+        }}
+        className="m-auto w-[calc(100%-2rem)] max-w-sm animate-dialog-in rounded-3xl border-0 bg-white p-0 text-black shadow-2xl"
+      >
+        <div className="flex flex-col gap-5 p-7">
+          <div>
+            <h2 id="retake-title" className="text-lg font-semibold">
+              Ambil ulang semua foto?
+            </h2>
+            <p className="mt-2 text-sm text-black/60">
+              Semua foto dan live photo yang sudah diambil akan dihapus. Pengaturan bingkai dan efek tetap dipakai.
+            </p>
+          </div>
+          <div className="grid grid-cols-2 gap-3">
+            <button
+              type="button"
+              onClick={() => retakeDialogRef.current?.close()}
+              className="press h-11 rounded-full border-2 border-black/15 text-sm font-semibold text-black/70 hover:border-black/30"
+            >
+              Batal
+            </button>
+            <button
+              type="button"
+              onClick={retakeAll}
+              className="press h-11 rounded-full bg-accent text-sm font-semibold text-white hover:opacity-90"
+            >
+              Ya, ambil ulang
+            </button>
+          </div>
+        </div>
+      </dialog>
+
+      {toast && (
+        <div
+          key={toast.id}
+          role="status"
+          className="fixed bottom-6 left-1/2 z-50 flex -translate-x-1/2 animate-fade-up items-center gap-2 rounded-full bg-black/85 px-4 py-2.5 text-sm font-medium text-white shadow-lg"
+        >
+          <svg viewBox="0 0 24 24" className="size-4 text-green-400" fill="none" stroke="currentColor" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round">
+            <path d="m5 12 5 5L20 7" />
+          </svg>
+          {toast.message}
+        </div>
+      )}
     </div>
   );
 }

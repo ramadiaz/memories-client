@@ -1,4 +1,4 @@
-import type { Metadata } from "next";
+import type { Metadata, Viewport } from "next";
 import { Poppins } from "next/font/google";
 import "./globals.css";
 
@@ -8,7 +8,12 @@ const poppins = Poppins({
   weight: ["400", "500", "600", "700"],
 });
 
+export const viewport: Viewport = {
+  themeColor: "#ff528f",
+};
+
 export const metadata: Metadata = {
+  applicationName: "Memories",
   title: "Memories | Photo Booth Online",
   description: "Photo booth online dengan filter real-time, layout kustom, dan frame warna.",
 };
