@@ -5,7 +5,13 @@ import { useCamera } from "@/hooks/use-camera";
 import { captureRawPhoto } from "@/lib/capture-photo";
 import { composeStrip } from "@/lib/compose-strip";
 import { filterControls, filterPresets, neutralParams, type FilterParams } from "@/lib/filters";
-import { frameColors } from "@/lib/frames";
+import {
+  defaultFrameStyle,
+  frameColors,
+  frameControls,
+  framePresets,
+  type FrameStyle,
+} from "@/lib/frames";
 import { layouts } from "@/lib/layouts";
 import { stickerPacks } from "@/lib/stickers";
 import type { BoothPhase, Photo } from "@/lib/types";
@@ -69,7 +75,8 @@ export function PhotoBooth() {
   const [params, setParams] = useState<FilterParams>(neutralParams);
   const [slots, setSlots] = useState<Slot[]>(() => emptySlots(layouts[2].columns * layouts[2].rows));
   const [activePanel, setActivePanel] = useState<PanelId | null>(null);
-  const [frameColor, setFrameColor] = useState("#ffffff");
+  const [frameStyle, setFrameStyle] = useState<FrameStyle>(defaultFrameStyle);
+  const [framePresetId, setFramePresetId] = useState("classic");
   const [stickerPackId, setStickerPackId] = useState<string | null>(null);
   const [countdown, setCountdown] = useState<number | null>(null);
   const [shootingIndex, setShootingIndex] = useState<number | null>(null);
@@ -121,11 +128,32 @@ export function PhotoBooth() {
       photos: slots.filter((slot): slot is Photo => slot !== null),
       layout,
       params,
-      frameColor,
+      frameStyle,
       stickerEmojis: stickerPacks.find((pack) => pack.id === stickerPackId)?.emojis ?? [],
       capturedAt,
     });
-  }, [phase, slots, layout, params, frameColor, stickerPackId, capturedAt]);
+  }, [phase, slots, layout, params, frameStyle, stickerPackId, capturedAt]);
+
+  function updateFrameStyle(patch: Partial<FrameStyle>) {
+    const isShapeChange = Object.keys(patch).some(
+      (key) => key !== "color" && key !== "caption" && key !== "showDate",
+    );
+    if (isShapeChange) {
+      setFramePresetId("custom");
+    }
+    setFrameStyle((current) => ({ ...current, ...patch }));
+  }
+
+  function selectFramePreset(id: string) {
+    setFramePresetId(id);
+    setFrameStyle((current) => ({
+      ...defaultFrameStyle,
+      color: current.color,
+      caption: current.caption,
+      showDate: current.showDate,
+      ...framePresets.find((preset) => preset.id === id)!.style,
+    }));
+  }
 
   function selectLayout(nextLayout: (typeof layouts)[number]) {
     releasePhotos(slots);
@@ -470,7 +498,7 @@ export function PhotoBooth() {
             <div className="flex w-full flex-col items-center gap-10 lg:flex-row lg:items-start lg:justify-center lg:gap-16">
               <canvas
                 ref={resultCanvasRef}
-                className="block h-auto max-h-150 w-auto max-w-full rounded-xs shadow-xl"
+                className="block h-auto max-h-150 w-auto max-w-full drop-shadow-xl"
               />
 
               <div className="flex w-full max-w-xl flex-col gap-8">
@@ -483,8 +511,8 @@ export function PhotoBooth() {
                     >
                       <input
                         type="color"
-                        value={frameColor}
-                        onChange={(event) => setFrameColor(event.target.value)}
+                        value={frameStyle.color}
+                        onChange={(event) => updateFrameStyle({ color: event.target.value })}
                         className="absolute inset-0 size-full cursor-pointer opacity-0"
                       />
                     </label>
@@ -493,14 +521,92 @@ export function PhotoBooth() {
                         key={color}
                         type="button"
                         aria-label={`Warna frame ${color}`}
-                        onClick={() => setFrameColor(color)}
+                        onClick={() => updateFrameStyle({ color })}
                         style={{ backgroundColor: color }}
                         className={`size-8 shrink-0 rounded-full border border-black/10 ${
-                          frameColor === color ? "ring-2 ring-accent ring-offset-2" : ""
+                          frameStyle.color === color ? "ring-2 ring-accent ring-offset-2" : ""
                         }`}
                       />
                     ))}
                   </div>
+                </div>
+
+                <div>
+                  <div className="mb-4 text-center text-sm font-medium text-black/80">Bentuk frame</div>
+                  <div className="flex flex-wrap justify-center gap-2">
+                    {framePresets.map((preset) => (
+                      <button
+                        key={preset.id}
+                        type="button"
+                        onClick={() => selectFramePreset(preset.id)}
+                        className={`rounded-full border px-4 py-1.5 text-xs font-medium transition-colors ${
+                          framePresetId === preset.id
+                            ? "border-accent bg-accent text-white"
+                            : "border-black/12 text-black/70 hover:border-black/40"
+                        }`}
+                      >
+                        {preset.label}
+                      </button>
+                    ))}
+                    {framePresetId === "custom" && (
+                      <span className="rounded-full border border-accent px-4 py-1.5 text-xs font-medium text-accent">
+                        Kustom
+                      </span>
+                    )}
+                  </div>
+                  <details className="mt-4 rounded-xl border border-black/10 bg-white/60">
+                    <summary className="cursor-pointer px-4 py-2.5 text-sm font-medium text-black/70">
+                      Atur frame lanjutan
+                    </summary>
+                    <div className="flex flex-col gap-4 px-4 pb-4">
+                      {frameControls.map((control) => (
+                        <label key={control.key} className="flex flex-col gap-1 text-xs text-black/60">
+                          <span className="flex justify-between">
+                            {control.label}
+                            <span>{frameStyle[control.key]}px</span>
+                          </span>
+                          <input
+                            type="range"
+                            min={control.min}
+                            max={control.max}
+                            step={control.step}
+                            value={frameStyle[control.key]}
+                            onChange={(event) =>
+                              updateFrameStyle({ [control.key]: Number(event.target.value) })
+                            }
+                          />
+                        </label>
+                      ))}
+                      <label className="flex items-center justify-between text-xs text-black/60">
+                        Warna garis tepi foto
+                        <input
+                          type="color"
+                          value={frameStyle.photoBorderColor}
+                          onChange={(event) => updateFrameStyle({ photoBorderColor: event.target.value })}
+                          className="size-7 cursor-pointer rounded-full border border-black/10 bg-transparent p-0"
+                        />
+                      </label>
+                      <label className="flex flex-col gap-1 text-xs text-black/60">
+                        Teks bawah
+                        <input
+                          type="text"
+                          value={frameStyle.caption}
+                          maxLength={32}
+                          onChange={(event) => updateFrameStyle({ caption: event.target.value })}
+                          className="rounded-lg border border-black/12 px-3 py-2 text-sm text-black outline-none focus:border-accent"
+                        />
+                      </label>
+                      <label className="flex items-center justify-between text-xs text-black/60">
+                        Tampilkan tanggal
+                        <input
+                          type="checkbox"
+                          checked={frameStyle.showDate}
+                          onChange={(event) => updateFrameStyle({ showDate: event.target.checked })}
+                          className="size-4 accent-accent"
+                        />
+                      </label>
+                    </div>
+                  </details>
                 </div>
 
                 <div>

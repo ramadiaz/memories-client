@@ -1,11 +1,9 @@
 import type { FilterParams } from "@/lib/filters";
+import type { FrameStyle } from "@/lib/frames";
 import type { Layout } from "@/lib/layouts";
 import type { Photo } from "@/lib/types";
 import { getSharedRenderer } from "@/lib/webgl-filter";
 
-const padding = 48;
-const gap = 24;
-const footerHeight = 150;
 const stickerCorners = [
   { x: 0.06, y: 0.08, angle: -0.35 },
   { x: 0.94, y: 0.12, angle: 0.3 },
@@ -19,12 +17,13 @@ export function composeStrip(
     photos: Photo[];
     layout: Layout;
     params: FilterParams;
-    frameColor: string;
+    frameStyle: FrameStyle;
     stickerEmojis: string[];
     capturedAt: number;
   },
 ) {
-  const { photos, layout, params, frameColor, stickerEmojis, capturedAt } = options;
+  const { photos, layout, params, frameStyle, stickerEmojis, capturedAt } = options;
+  const { padding, gap, footerHeight } = frameStyle;
   const slotWidth = layout.columns === 1 ? 560 : 520;
   const slotHeight = Math.round(slotWidth / layout.aspect);
 
@@ -32,8 +31,11 @@ export function composeStrip(
   target.height = padding * 2 + layout.rows * slotHeight + (layout.rows - 1) * gap + footerHeight;
 
   const context = target.getContext("2d")!;
-  context.fillStyle = frameColor;
-  context.fillRect(0, 0, target.width, target.height);
+  context.clearRect(0, 0, target.width, target.height);
+  context.fillStyle = frameStyle.color;
+  context.beginPath();
+  context.roundRect(0, 0, target.width, target.height, frameStyle.frameRadius);
+  context.fill();
 
   const renderer = getSharedRenderer();
   renderer.canvas.width = slotWidth;
@@ -43,40 +45,72 @@ export function composeStrip(
   const usedPhotos = photos.slice(0, slotCount);
 
   usedPhotos.forEach((photo, index) => {
-    const column = index % layout.columns;
-    const row = Math.floor(index / layout.columns);
+    const slotLeft = padding + (index % layout.columns) * (slotWidth + gap);
+    const slotTop = padding + Math.floor(index / layout.columns) * (slotHeight + gap);
+
     renderer.render(photo.bitmap, params);
-    context.drawImage(
-      renderer.canvas,
-      padding + column * (slotWidth + gap),
-      padding + row * (slotHeight + gap),
-    );
+    context.save();
+    context.beginPath();
+    context.roundRect(slotLeft, slotTop, slotWidth, slotHeight, frameStyle.photoRadius);
+    context.clip();
+    context.drawImage(renderer.canvas, slotLeft, slotTop);
+    context.restore();
+
+    if (frameStyle.photoBorderWidth > 0) {
+      const inset = frameStyle.photoBorderWidth / 2;
+      context.strokeStyle = frameStyle.photoBorderColor;
+      context.lineWidth = frameStyle.photoBorderWidth;
+      context.beginPath();
+      context.roundRect(
+        slotLeft + inset,
+        slotTop + inset,
+        slotWidth - frameStyle.photoBorderWidth,
+        slotHeight - frameStyle.photoBorderWidth,
+        Math.max(0, frameStyle.photoRadius - inset),
+      );
+      context.stroke();
+    }
   });
 
-  const fontFamily = getComputedStyle(document.body).fontFamily;
-  const red = parseInt(frameColor.slice(1, 3), 16);
-  const green = parseInt(frameColor.slice(3, 5), 16);
-  const blue = parseInt(frameColor.slice(5, 7), 16);
-  const isDarkFrame = (red * 299 + green * 587 + blue * 114) / 1000 < 140;
-  const footerTop = target.height - footerHeight;
+  const hasCaption = frameStyle.caption.trim().length > 0;
+  if (footerHeight > 0 && (hasCaption || frameStyle.showDate)) {
+    const fontFamily = getComputedStyle(document.body).fontFamily;
+    const red = parseInt(frameStyle.color.slice(1, 3), 16);
+    const green = parseInt(frameStyle.color.slice(3, 5), 16);
+    const blue = parseInt(frameStyle.color.slice(5, 7), 16);
+    const isDarkFrame = (red * 299 + green * 587 + blue * 114) / 1000 < 140;
+    const footerTop = target.height - footerHeight;
+    const titleSize = Math.min(48, Math.round(footerHeight * 0.3));
+    const dateSize = Math.round(titleSize * 0.6);
+    const hasBoth = hasCaption && frameStyle.showDate;
 
-  context.fillStyle = isDarkFrame ? "#ffffff" : "#111111";
-  context.textAlign = "center";
-  context.textBaseline = "middle";
-  context.font = `600 44px ${fontFamily}`;
-  context.fillText("Memories", target.width / 2, footerTop + 52);
-  context.globalAlpha = 0.6;
-  context.font = `400 26px ${fontFamily}`;
-  context.fillText(
-    new Date(capturedAt).toLocaleDateString("id-ID", {
-      day: "2-digit",
-      month: "long",
-      year: "numeric",
-    }),
-    target.width / 2,
-    footerTop + 100,
-  );
-  context.globalAlpha = 1;
+    context.fillStyle = isDarkFrame ? "#ffffff" : "#111111";
+    context.textAlign = "center";
+    context.textBaseline = "middle";
+
+    if (hasCaption) {
+      context.font = `600 ${titleSize}px ${fontFamily}`;
+      context.fillText(
+        frameStyle.caption,
+        target.width / 2,
+        footerTop + footerHeight * (hasBoth ? 0.38 : 0.5),
+      );
+    }
+    if (frameStyle.showDate) {
+      context.globalAlpha = 0.6;
+      context.font = `400 ${dateSize}px ${fontFamily}`;
+      context.fillText(
+        new Date(capturedAt).toLocaleDateString("id-ID", {
+          day: "2-digit",
+          month: "long",
+          year: "numeric",
+        }),
+        target.width / 2,
+        footerTop + footerHeight * (hasBoth ? 0.68 : 0.5),
+      );
+      context.globalAlpha = 1;
+    }
+  }
 
   if (stickerEmojis.length === 0) {
     return;
@@ -84,10 +118,8 @@ export function composeStrip(
 
   context.font = `96px "Apple Color Emoji", "Segoe UI Emoji", "Noto Color Emoji", sans-serif`;
   usedPhotos.forEach((_, index) => {
-    const column = index % layout.columns;
-    const row = Math.floor(index / layout.columns);
-    const slotLeft = padding + column * (slotWidth + gap);
-    const slotTop = padding + row * (slotHeight + gap);
+    const slotLeft = padding + (index % layout.columns) * (slotWidth + gap);
+    const slotTop = padding + Math.floor(index / layout.columns) * (slotHeight + gap);
 
     [0, 1].forEach((offset) => {
       const corner = stickerCorners[(index * 2 + offset) % stickerCorners.length];
