@@ -23,5 +23,5 @@ export async function captureRawPhoto(source: RenderSource, mirror: boolean): Pr
   });
   const bitmap = await createImageBitmap(blob);
 
-  return { id: crypto.randomUUID(), blob, url: URL.createObjectURL(blob), bitmap };
+  return { id: crypto.randomUUID(), blob, url: URL.createObjectURL(blob), bitmap, clip: null };
 }

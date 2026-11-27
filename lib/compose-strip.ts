@@ -2,7 +2,7 @@ import type { FilterParams } from "@/lib/filters";
 import type { FrameStyle } from "@/lib/frames";
 import type { Layout } from "@/lib/layouts";
 import type { Photo } from "@/lib/types";
-import { getSharedRenderer } from "@/lib/webgl-filter";
+import { getSharedRenderer, type RenderSource } from "@/lib/webgl-filter";
 
 const stickerCorners = [
   { x: 0.06, y: 0.08, angle: -0.35 },
@@ -28,24 +28,28 @@ export function getFrameGeometry(layout: Layout, frameStyle: FrameStyle) {
   };
 }
 
-export function composeStrip(
-  target: HTMLCanvasElement,
-  options: {
-    photos: Photo[];
-    layout: Layout;
-    params: FilterParams;
-    frameStyle: FrameStyle;
-    stickerEmojis: string[];
-    capturedAt: number;
-  },
-) {
-  const { photos, layout, params, frameStyle, stickerEmojis, capturedAt } = options;
+export type StripOptions = {
+  photos: Photo[];
+  layout: Layout;
+  params: FilterParams;
+  frameStyle: FrameStyle;
+  stickerEmojis: string[];
+  capturedAt: number;
+  sources?: (RenderSource | undefined)[];
+};
+
+export function composeStrip(target: HTMLCanvasElement, options: StripOptions) {
+  const { photos, layout, params, frameStyle, stickerEmojis, capturedAt, sources } = options;
   const { footerHeight } = frameStyle;
   const geometry = getFrameGeometry(layout, frameStyle);
   const { slotWidth, slotHeight, slots } = geometry;
 
-  target.width = geometry.width;
-  target.height = geometry.height;
+  if (target.width !== geometry.width) {
+    target.width = geometry.width;
+  }
+  if (target.height !== geometry.height) {
+    target.height = geometry.height;
+  }
 
   const context = target.getContext("2d")!;
   context.clearRect(0, 0, target.width, target.height);
@@ -55,15 +59,19 @@ export function composeStrip(
   context.fill();
 
   const renderer = getSharedRenderer();
-  renderer.canvas.width = slotWidth;
-  renderer.canvas.height = slotHeight;
+  if (renderer.canvas.width !== slotWidth) {
+    renderer.canvas.width = slotWidth;
+  }
+  if (renderer.canvas.height !== slotHeight) {
+    renderer.canvas.height = slotHeight;
+  }
 
   const usedPhotos = photos.slice(0, slots.length);
 
   usedPhotos.forEach((photo, index) => {
     const { x: slotLeft, y: slotTop } = slots[index];
 
-    renderer.render(photo.bitmap, params);
+    renderer.render(sources?.[index] ?? photo.bitmap, params);
     context.save();
     context.beginPath();
     context.roundRect(slotLeft, slotTop, slotWidth, slotHeight, frameStyle.photoRadius);

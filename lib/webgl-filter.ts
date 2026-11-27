@@ -1,6 +1,6 @@
 import { neutralParams, type FilterParams } from "@/lib/filters";
 
-export type RenderSource = HTMLVideoElement | ImageBitmap;
+export type RenderSource = HTMLVideoElement | ImageBitmap | HTMLCanvasElement | OffscreenCanvas;
 
 export type FilterRenderer = {
   canvas: HTMLCanvasElement;

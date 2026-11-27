@@ -1,9 +1,20 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from "react";
+import type { WrappedCanvas } from "mediabunny";
 import { useCamera } from "@/hooks/use-camera";
+import { useFrameBuffer } from "@/hooks/use-frame-buffer";
 import { captureRawPhoto } from "@/lib/capture-photo";
-import { composeStrip, getFrameGeometry } from "@/lib/compose-strip";
+import { composeStrip, getFrameGeometry, type StripOptions } from "@/lib/compose-strip";
+import { downloadBlob } from "@/lib/download";
+import {
+  clipFps,
+  encodeClip,
+  exportLiveStrip,
+  getDecodedFrames,
+  getLiveSources,
+  pruneDecodedFrames,
+} from "@/lib/live-photo";
 import { filterControls, filterPresets, neutralParams, type FilterParams } from "@/lib/filters";
 import {
   defaultFrameStyle,
@@ -27,7 +38,12 @@ const rainbowGradient =
 type PanelId = "grid" | "effect" | "glow";
 
 function releasePhotos(photos: Photo[]) {
-  photos.forEach((photo) => URL.revokeObjectURL(photo.url));
+  photos.forEach((photo) => {
+    URL.revokeObjectURL(photo.url);
+    if (photo.clip) {
+      URL.revokeObjectURL(photo.clip.url);
+    }
+  });
 }
 
 function resolveSlotIds(rawIds: (string | null)[], photos: Photo[], slotCount: number) {
@@ -95,15 +111,26 @@ export function PhotoBooth() {
   const [shotProgress, setShotProgress] = useState<{ current: number; total: number } | null>(null);
   const [capturedAt, setCapturedAt] = useState(0);
   const [retakeIndex, setRetakeIndex] = useState<number | null>(null);
+  const [liveEnabled, setLiveEnabled] = useState(true);
+  const [pendingClips, setPendingClips] = useState(0);
+  const [liveError, setLiveError] = useState<string | null>(null);
+  const [liveState, setLiveState] = useState<{ key: string; frames: (WrappedCanvas[] | null)[] }>({
+    key: "",
+    frames: [],
+  });
+  const [isExportingLive, setIsExportingLive] = useState(false);
+  const [hoverPhotoId, setHoverPhotoId] = useState<string | null>(null);
 
   const previewCanvasRef = useRef<HTMLCanvasElement>(null);
   const resultCanvasRef = useRef<HTMLCanvasElement>(null);
+  const liveCanvasRef = useRef<HTMLCanvasElement>(null);
   const paramsRef = useRef(params);
   const photosRef = useRef<Photo[]>([]);
   const shootingRef = useRef(false);
   const shutterResolverRef = useRef<(() => void) | null>(null);
 
   const { videoRef, status, retry } = useCamera(phase === "capture");
+  const { snapshot } = useFrameBuffer(videoRef, phase === "capture" && status === "ready" && liveEnabled);
   const slotCount = layout.columns * layout.rows;
   const isShooting = shootingIndex !== null;
   const hasEnoughPhotos = photos.length >= slotCount;
@@ -183,20 +210,82 @@ export function PhotoBooth() {
     };
   }, [phase, status, videoRef]);
 
-  useEffect(() => {
-    const canvas = resultCanvasRef.current;
-    if (phase !== "result" || !canvas) {
-      return;
-    }
-    composeStrip(canvas, {
+  const stripOptions = useMemo<StripOptions>(
+    () => ({
       photos: slotPhotos,
       layout,
       params,
       frameStyle,
       stickerEmojis: stickerPacks.find((pack) => pack.id === stickerPackId)?.emojis ?? [],
       capturedAt,
-    });
-  }, [phase, slotPhotos, layout, params, frameStyle, stickerPackId, capturedAt]);
+    }),
+    [slotPhotos, layout, params, frameStyle, stickerPackId, capturedAt],
+  );
+  const slotKey = slotPhotos.map((photo) => `${photo.id}:${photo.clip ? 1 : 0}`).join(",");
+  const hasLiveSlots = slotPhotos.some((photo) => photo.clip);
+  const liveFrames = liveState.key === slotKey ? liveState.frames : null;
+
+  useEffect(() => {
+    const canvas = resultCanvasRef.current;
+    if (phase !== "result" || !canvas) {
+      return;
+    }
+    composeStrip(canvas, stripOptions);
+  }, [phase, stripOptions]);
+
+  useEffect(() => {
+    pruneDecodedFrames(photos.flatMap((photo) => (photo.clip ? [photo.id] : [])));
+  }, [photos]);
+
+  useEffect(() => {
+    if (phase !== "result" || !hasLiveSlots) {
+      return;
+    }
+    let cancelled = false;
+    Promise.all(
+      slotPhotos.map((photo) => (photo.clip ? getDecodedFrames(photo.id, photo.clip.blob) : null)),
+    )
+      .then((frames) => {
+        if (!cancelled) {
+          setLiveState({ key: slotKey, frames });
+        }
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setLiveError("Live photo gagal dimuat di browser ini");
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [phase, hasLiveSlots, slotPhotos, slotKey]);
+
+  useEffect(() => {
+    const canvas = liveCanvasRef.current;
+    if (phase !== "result" || !hasLiveSlots || !canvas) {
+      return;
+    }
+    if (!liveFrames) {
+      composeStrip(canvas, stripOptions);
+      return;
+    }
+
+    let frameId = 0;
+    let lastDraw = 0;
+    const startedAt = performance.now();
+    const draw = (now: number) => {
+      if (now - lastDraw >= 1000 / clipFps) {
+        lastDraw = now;
+        composeStrip(canvas, {
+          ...stripOptions,
+          sources: getLiveSources(liveFrames, (now - startedAt) / 1000),
+        });
+      }
+      frameId = requestAnimationFrame(draw);
+    };
+    frameId = requestAnimationFrame(draw);
+    return () => cancelAnimationFrame(frameId);
+  }, [phase, hasLiveSlots, liveFrames, stripOptions]);
 
   function updateFrameStyle(patch: Partial<FrameStyle>) {
     const isShapeChange = Object.keys(patch).some(
@@ -272,6 +361,7 @@ export function PhotoBooth() {
       setCountdown(null);
       setIsFlashing(true);
       setTimeout(() => setIsFlashing(false), 150);
+      const bufferedFrames = liveEnabled ? await snapshot() : [];
       const photo = await captureRawPhoto(video, true);
       setPhotos((current) => {
         if (replaceIndex === null) {
@@ -280,11 +370,31 @@ export function PhotoBooth() {
         const next = [...current];
         const previous = next[replaceIndex];
         if (previous) {
-          URL.revokeObjectURL(previous.url);
+          releasePhotos([previous]);
         }
         next[replaceIndex] = photo;
         return next;
       });
+      if (bufferedFrames.length >= 2) {
+        setPendingClips((current) => current + 1);
+        encodeClip(bufferedFrames)
+          .then((clip) => {
+            if (!photosRef.current.some((item) => item.id === photo.id)) {
+              URL.revokeObjectURL(clip.url);
+              return;
+            }
+            setPhotos((current) =>
+              current.map((item) => (item.id === photo.id ? { ...item, clip } : item)),
+            );
+          })
+          .catch(() => setLiveError("Browser ini belum mendukung perekaman live photo"))
+          .finally(() => {
+            bufferedFrames.forEach((frame) => frame.bitmap.close());
+            setPendingClips((current) => current - 1);
+          });
+      } else {
+        bufferedFrames.forEach((frame) => frame.bitmap.close());
+      }
       if (replaceIndex !== null) {
         setSlotIds((current) => {
           const next = [...resolveSlotIds(current, photosRef.current, slotCount)];
@@ -411,7 +521,7 @@ export function PhotoBooth() {
     if (!target || photos.length <= slotCount) {
       return;
     }
-    URL.revokeObjectURL(target.url);
+    releasePhotos([target]);
     setPhotos((current) => current.filter((photo) => photo.id !== photoId));
     setSlotIds((current) => current.map((id) => (id === photoId ? null : id)));
   }
@@ -433,21 +543,30 @@ export function PhotoBooth() {
     setPhotos([]);
     setSlotIds([]);
     setActiveSlot(0);
+    setLiveError(null);
     setPhase("capture");
   }
 
   function download() {
     resultCanvasRef.current?.toBlob((blob) => {
-      if (!blob) {
-        return;
+      if (blob) {
+        downloadBlob(blob, `memories-${capturedAt}.png`);
       }
-      const url = URL.createObjectURL(blob);
-      const anchor = document.createElement("a");
-      anchor.href = url;
-      anchor.download = `memories-${capturedAt}.png`;
-      anchor.click();
-      URL.revokeObjectURL(url);
     }, "image/png");
+  }
+
+  async function downloadLiveStrip() {
+    if (!liveFrames) {
+      return;
+    }
+    setIsExportingLive(true);
+    try {
+      downloadBlob(await exportLiveStrip(stripOptions, liveFrames), `memories-${capturedAt}-strip-live.mp4`);
+    } catch {
+      setLiveError("Gagal membuat video strip live photo");
+    } finally {
+      setIsExportingLive(false);
+    }
   }
 
   const rangeControls = (keys?: (keyof FilterParams)[]) =>
@@ -566,6 +685,24 @@ export function PhotoBooth() {
                   </button>
                 ))}
               </div>
+              <button
+                type="button"
+                disabled={isShooting}
+                onClick={() => setLiveEnabled((current) => !current)}
+                title="Rekam beberapa detik sebelum jepret, seperti Live Photo"
+                className={`flex h-11 items-center gap-2 rounded-lg border px-4 text-base transition-colors disabled:opacity-40 ${
+                  liveEnabled
+                    ? "border-accent bg-accent/10 font-medium text-accent"
+                    : "border-black/12 bg-white/40 text-black/65 hover:border-black/40"
+                }`}
+              >
+                <svg viewBox="0 0 24 24" className="size-4" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round">
+                  <circle cx="12" cy="12" r="2.5" />
+                  <circle cx="12" cy="12" r="6" strokeDasharray="2 2.4" />
+                  <circle cx="12" cy="12" r="9.5" />
+                </svg>
+                Live
+              </button>
               <label
                 className={`flex h-10 cursor-pointer items-center gap-2 rounded-full border border-accent bg-white/40 px-5 text-sm font-medium text-accent transition-colors hover:bg-accent/5 ${
                   isShooting ? "pointer-events-none opacity-40" : ""
@@ -703,12 +840,22 @@ export function PhotoBooth() {
                         Cadangan
                       </span>
                     )}
+                    {photo?.clip && (
+                      <span className="absolute right-1 bottom-1 rounded-full bg-accent px-1.5 text-[10px] font-semibold text-white">
+                        LIVE
+                      </span>
+                    )}
                   </button>
                 );
               })}
             </div>
 
             <div className="flex flex-col items-center gap-3 pt-2">
+              {(pendingClips > 0 || liveError) && (
+                <p className={`text-xs ${liveError ? "text-red-500" : "text-black/50"}`}>
+                  {liveError ?? `Memproses live photo (${pendingClips})...`}
+                </p>
+              )}
               {awaitingShutter && (
                 <button
                   type="button"
@@ -780,28 +927,52 @@ export function PhotoBooth() {
           <div className="flex w-full flex-col items-center gap-10">
             <h1 className="text-2xl font-semibold text-black">Photo Booth Online</h1>
             <div className="flex w-full flex-col items-center gap-10 lg:flex-row lg:items-start lg:justify-center lg:gap-16">
-              <div
-                className="relative max-w-full"
-                onDragOver={(event) => handleDragOverTarget(event, "frame")}
-                onDragLeave={() => setDragSlot(null)}
-                onDrop={(event) => handleDropOnTarget(event, "frame")}
-              >
-                <canvas
-                  ref={resultCanvasRef}
-                  className="block h-auto max-h-150 w-auto max-w-full drop-shadow-xl"
-                />
-                {dragSlot !== null && frameGeometry.slots[dragSlot] && (
-                  <div
-                    className="pointer-events-none absolute border-4 border-dashed border-accent bg-accent/20"
-                    style={{
-                      left: `${(frameGeometry.slots[dragSlot].x / frameGeometry.width) * 100}%`,
-                      top: `${(frameGeometry.slots[dragSlot].y / frameGeometry.height) * 100}%`,
-                      width: `${(frameGeometry.slotWidth / frameGeometry.width) * 100}%`,
-                      height: `${(frameGeometry.slotHeight / frameGeometry.height) * 100}%`,
-                      borderRadius: frameStyle.photoRadius / 4,
-                    }}
+              <div className="flex max-w-full flex-col items-center gap-10">
+                <div
+                  className="relative max-w-full"
+                  onDragOver={(event) => handleDragOverTarget(event, "frame")}
+                  onDragLeave={() => setDragSlot(null)}
+                  onDrop={(event) => handleDropOnTarget(event, "frame")}
+                >
+                  <canvas
+                    ref={resultCanvasRef}
+                    className="block h-auto max-h-150 w-auto max-w-full drop-shadow-xl"
                   />
+                  {dragSlot !== null && frameGeometry.slots[dragSlot] && (
+                    <div
+                      className="pointer-events-none absolute border-4 border-dashed border-accent bg-accent/20"
+                      style={{
+                        left: `${(frameGeometry.slots[dragSlot].x / frameGeometry.width) * 100}%`,
+                        top: `${(frameGeometry.slots[dragSlot].y / frameGeometry.height) * 100}%`,
+                        width: `${(frameGeometry.slotWidth / frameGeometry.width) * 100}%`,
+                        height: `${(frameGeometry.slotHeight / frameGeometry.height) * 100}%`,
+                        borderRadius: frameStyle.photoRadius / 4,
+                      }}
+                    />
+                  )}
+                </div>
+
+                {hasLiveSlots && (
+                  <div className="flex max-w-full flex-col items-center gap-4">
+                    <div className="text-sm font-medium text-black/80">Live Photo Strip</div>
+                    <canvas
+                      ref={liveCanvasRef}
+                      className="block h-auto max-h-150 w-auto max-w-full drop-shadow-xl"
+                    />
+                    {pendingClips > 0 && (
+                      <p className="text-xs text-black/50">Memproses live photo ({pendingClips})...</p>
+                    )}
+                    <button
+                      type="button"
+                      disabled={!liveFrames || isExportingLive}
+                      onClick={downloadLiveStrip}
+                      className="h-12 w-60 rounded-full border-2 border-accent text-base font-semibold text-accent transition-colors hover:bg-accent/5 disabled:opacity-50"
+                    >
+                      {isExportingLive ? "Membuat video..." : "Unduh Strip Live (MP4)"}
+                    </button>
+                  </div>
                 )}
+                {liveError && <p className="text-xs text-red-500">{liveError}</p>}
               </div>
 
               <div className="flex w-full max-w-xl flex-col gap-8">
@@ -851,7 +1022,12 @@ export function PhotoBooth() {
                     {photos.map((photo, index) => {
                       const usedAt = resolvedSlotIds.indexOf(photo.id);
                       return (
-                        <div key={photo.id} className="group relative w-28">
+                        <div
+                          key={photo.id}
+                          className="group relative w-28"
+                          onMouseEnter={() => setHoverPhotoId(photo.id)}
+                          onMouseLeave={() => setHoverPhotoId(null)}
+                        >
                           <button
                             type="button"
                             draggable
@@ -863,10 +1039,20 @@ export function PhotoBooth() {
                               aspectRatio: layout.aspect,
                               backgroundImage: `url(${photo.url})`,
                             }}
-                            className={`block w-full cursor-grab overflow-hidden rounded-xl border-2 bg-black/6 bg-cover bg-center transition-colors active:cursor-grabbing ${
+                            className={`relative block w-full cursor-grab overflow-hidden rounded-xl border-2 bg-black/6 bg-cover bg-center transition-colors active:cursor-grabbing ${
                               usedAt >= 0 ? "border-accent" : "border-transparent hover:border-black/30"
                             }`}
                           >
+                            {photo.clip && hoverPhotoId === photo.id && (
+                              <video
+                                src={photo.clip.url}
+                                autoPlay
+                                loop
+                                muted
+                                playsInline
+                                className="pointer-events-none absolute inset-0 size-full object-cover"
+                              />
+                            )}
                             <span className="absolute top-1 left-1 flex size-5 items-center justify-center rounded-full bg-white/90 text-[10px] font-semibold text-black/70">
                               {index + 1}
                             </span>
@@ -875,7 +1061,32 @@ export function PhotoBooth() {
                                 Slot {usedAt + 1}
                               </span>
                             )}
+                            {photo.clip && (
+                              <span className="absolute bottom-1 left-1 rounded-full bg-black/60 px-1.5 text-[10px] font-semibold text-white">
+                                LIVE
+                              </span>
+                            )}
                           </button>
+                          <div className="mt-1.5 flex gap-1">
+                            <button
+                              type="button"
+                              onClick={() => downloadBlob(photo.blob, `memories-foto-${index + 1}.jpg`)}
+                              className="flex-1 rounded-full border border-black/12 py-1 text-[11px] font-medium text-black/70 transition-colors hover:border-accent hover:text-accent"
+                            >
+                              Foto
+                            </button>
+                            <button
+                              type="button"
+                              disabled={!photo.clip}
+                              onClick={() =>
+                                photo.clip && downloadBlob(photo.clip.blob, `memories-live-${index + 1}.mp4`)
+                              }
+                              title={photo.clip ? "Unduh live photo" : "Live photo tidak tersedia"}
+                              className="flex-1 rounded-full border border-black/12 py-1 text-[11px] font-medium text-black/70 transition-colors enabled:hover:border-accent enabled:hover:text-accent disabled:opacity-30"
+                            >
+                              Live
+                            </button>
+                          </div>
                           <div className="absolute top-1 right-1 flex gap-1 opacity-0 transition-opacity group-hover:opacity-100">
                             <button
                               type="button"
