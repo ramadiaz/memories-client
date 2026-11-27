@@ -162,6 +162,10 @@ export function PhotoBooth() {
     setActivePanel(null);
   }
 
+  function selectResultLayout(nextLayout: (typeof layouts)[number]) {
+    setLayout(nextLayout);
+  }
+
   function selectPreset(id: string) {
     setPresetId(id);
     setParams(filterPresets.find((preset) => preset.id === id)!.params);
@@ -276,6 +280,51 @@ export function PhotoBooth() {
         </label>
       ));
 
+  const photoCount = slots.filter(Boolean).length;
+
+  const layoutButtons = (
+    onSelect: (item: (typeof layouts)[number]) => void,
+    availablePhotos?: number,
+  ) =>
+    layouts.map((item) => {
+      const requiredPhotos = item.columns * item.rows;
+      const isUnavailable = availablePhotos !== undefined && requiredPhotos > availablePhotos;
+      const previewRatio = (item.columns * item.aspect) / item.rows;
+      const previewWidth = previewRatio >= 1 ? 52 : Math.round(52 * previewRatio);
+      const previewHeight = previewRatio >= 1 ? Math.round(52 / previewRatio) : 52;
+      return (
+        <button
+          key={item.id}
+          type="button"
+          disabled={isUnavailable}
+          title={isUnavailable ? `Butuh ${requiredPhotos} foto, baru ada ${availablePhotos}` : undefined}
+          onClick={() => onSelect(item)}
+          className={`flex flex-col items-center gap-2 rounded-xl border px-2 py-3 text-xs font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-40 ${
+            layout.id === item.id
+              ? "border-accent bg-accent/10 text-accent"
+              : "border-black/12 text-black/70 hover:border-black/40"
+          }`}
+        >
+          <span className="flex h-14 w-full items-center justify-center">
+            <span
+              className="grid gap-0.5 rounded-sm border border-current/40 bg-white p-0.5"
+              style={{
+                width: previewWidth,
+                height: previewHeight,
+                gridTemplateColumns: `repeat(${item.columns}, 1fr)`,
+                gridTemplateRows: `repeat(${item.rows}, 1fr)`,
+              }}
+            >
+              {Array.from({ length: requiredPhotos }, (_, cellIndex) => (
+                <span key={cellIndex} className="rounded-xs bg-current opacity-40" />
+              ))}
+            </span>
+          </span>
+          {item.label}
+        </button>
+      );
+    });
+
   const presetButtons = filterPresets.map((preset) => (
     <button
       key={preset.id}
@@ -371,22 +420,7 @@ export function PhotoBooth() {
               {activePanel && (
                 <div className="absolute top-full left-0 z-20 mt-3 max-h-96 w-72 overflow-y-auto rounded-2xl border border-black/10 bg-white p-4 shadow-xl xl:top-0 xl:left-full xl:mt-0 xl:ml-4">
                   {activePanel === "grid" && (
-                    <div className="grid grid-cols-2 gap-2">
-                      {layouts.map((item) => (
-                        <button
-                          key={item.id}
-                          type="button"
-                          onClick={() => selectLayout(item)}
-                          className={`rounded-lg border px-3 py-2.5 text-xs font-medium transition-colors ${
-                            layout.id === item.id
-                              ? "border-accent bg-accent/10 text-accent"
-                              : "border-black/12 text-black/70 hover:border-black/40"
-                          }`}
-                        >
-                          {item.label}
-                        </button>
-                      ))}
-                    </div>
+                    <div className="grid grid-cols-2 gap-2">{layoutButtons(selectLayout)}</div>
                   )}
 
                   {activePanel === "effect" && (
@@ -502,6 +536,19 @@ export function PhotoBooth() {
               />
 
               <div className="flex w-full max-w-xl flex-col gap-8">
+                <div>
+                  <div className="mb-4 text-center text-sm font-medium text-black/80">Kisi</div>
+                  <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
+                    {layoutButtons(selectResultLayout, photoCount)}
+                  </div>
+                  {photoCount < Math.max(...layouts.map((item) => item.columns * item.rows)) && (
+                    <p className="mt-2 text-center text-xs text-black/50">
+                      Kisi dengan jumlah foto lebih banyak dari {photoCount} tidak bisa dipilih. Ambil ulang untuk
+                      memakainya.
+                    </p>
+                  )}
+                </div>
+
                 <div>
                   <div className="mb-4 text-center text-sm font-medium text-black/80">Warna frame</div>
                   <div className="flex flex-wrap justify-center gap-3.5">
