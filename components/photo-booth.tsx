@@ -17,7 +17,7 @@ import { stickerPacks } from "@/lib/stickers";
 import type { BoothPhase, Photo } from "@/lib/types";
 import { createFilterRenderer } from "@/lib/webgl-filter";
 
-const timerOptions = [3, 5, 10];
+const timerOptions = [0, 3, 5, 10];
 const previewWidth = 960;
 const glowControlKeys: (keyof FilterParams)[] = ["glow", "brightness", "saturation"];
 const photoDragType = "application/x-memories-photo";
@@ -91,6 +91,8 @@ export function PhotoBooth() {
   const [countdown, setCountdown] = useState<number | null>(null);
   const [shootingIndex, setShootingIndex] = useState<number | null>(null);
   const [isFlashing, setIsFlashing] = useState(false);
+  const [awaitingShutter, setAwaitingShutter] = useState(false);
+  const [shotProgress, setShotProgress] = useState<{ current: number; total: number } | null>(null);
   const [capturedAt, setCapturedAt] = useState(0);
   const [retakeIndex, setRetakeIndex] = useState<number | null>(null);
 
@@ -99,6 +101,7 @@ export function PhotoBooth() {
   const paramsRef = useRef(params);
   const photosRef = useRef<Photo[]>([]);
   const shootingRef = useRef(false);
+  const shutterResolverRef = useRef<(() => void) | null>(null);
 
   const { videoRef, status, retry } = useCamera(phase === "capture");
   const slotCount = layout.columns * layout.rows;
@@ -126,6 +129,21 @@ export function PhotoBooth() {
   useEffect(() => {
     paramsRef.current = params;
   }, [params]);
+
+  useEffect(() => {
+    if (!awaitingShutter) {
+      return;
+    }
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.code !== "Space" || event.repeat) {
+        return;
+      }
+      event.preventDefault();
+      shutterResolverRef.current?.();
+    };
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [awaitingShutter]);
 
   useEffect(() => {
     photosRef.current = photos;
@@ -234,9 +252,19 @@ export function PhotoBooth() {
         break;
       }
       setShootingIndex(replaceIndex ?? photosRef.current.length);
-      for (let remaining = timerSeconds; remaining > 0 && shootingRef.current; remaining--) {
-        setCountdown(remaining);
-        await new Promise((resolve) => setTimeout(resolve, 1000));
+      if (timerSeconds === 0) {
+        setShotProgress({ current: step + 1, total: count });
+        setAwaitingShutter(true);
+        await new Promise<void>((resolve) => {
+          shutterResolverRef.current = resolve;
+        });
+        shutterResolverRef.current = null;
+        setAwaitingShutter(false);
+      } else {
+        for (let remaining = timerSeconds; remaining > 0 && shootingRef.current; remaining--) {
+          setCountdown(remaining);
+          await new Promise((resolve) => setTimeout(resolve, 1000));
+        }
       }
       if (!shootingRef.current) {
         break;
@@ -273,6 +301,8 @@ export function PhotoBooth() {
     shootingRef.current = false;
     setShootingIndex(null);
     setCountdown(null);
+    setAwaitingShutter(false);
+    setShotProgress(null);
     if (returnToResult) {
       setRetakeIndex(null);
       setPhase("result");
@@ -284,8 +314,17 @@ export function PhotoBooth() {
     setPhase("capture");
   }
 
-  function cancelRetake() {
+  function pressShutter() {
+    shutterResolverRef.current?.();
+  }
+
+  function cancelShooting() {
     shootingRef.current = false;
+    shutterResolverRef.current?.();
+  }
+
+  function cancelRetake() {
+    cancelShooting();
     setRetakeIndex(null);
     setPhase("result");
   }
@@ -513,11 +552,17 @@ export function PhotoBooth() {
                         : "border-black/12 text-black/65 hover:border-black/40"
                     }`}
                   >
-                    <svg viewBox="0 0 24 24" className="size-4" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round">
-                      <circle cx="12" cy="13" r="7" />
-                      <path d="M12 9v4l2 2M10 3h4" />
-                    </svg>
-                    {seconds}s
+                    {seconds === 0 ? (
+                      <svg viewBox="0 0 24 24" className="size-4" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+                        <path d="M5 3l14 7-6 2-2 6z" />
+                      </svg>
+                    ) : (
+                      <svg viewBox="0 0 24 24" className="size-4" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round">
+                        <circle cx="12" cy="13" r="7" />
+                        <path d="M12 9v4l2 2M10 3h4" />
+                      </svg>
+                    )}
+                    {seconds === 0 ? "Manual" : `${seconds}s`}
                   </button>
                 ))}
               </div>
@@ -625,6 +670,14 @@ export function PhotoBooth() {
                 </div>
               )}
               {isFlashing && <div className="absolute inset-0 bg-white" />}
+              {awaitingShutter && (
+                <span className="absolute bottom-4 left-1/2 -translate-x-1/2 rounded-full bg-black/60 px-4 py-1.5 text-xs font-medium whitespace-nowrap text-white">
+                  {shotProgress && shotProgress.total > 1
+                    ? `Foto ${shotProgress.current} dari ${shotProgress.total}. `
+                    : ""}
+                  Tekan Jepret atau Spasi saat siap
+                </span>
+              )}
             </div>
 
             <div className="flex flex-wrap justify-center gap-2 xl:absolute xl:top-15 xl:left-full xl:ml-6 xl:max-h-150 xl:w-32 xl:flex-col xl:flex-nowrap xl:overflow-y-auto">
@@ -656,6 +709,19 @@ export function PhotoBooth() {
             </div>
 
             <div className="flex flex-col items-center gap-3 pt-2">
+              {awaitingShutter && (
+                <button
+                  type="button"
+                  onClick={pressShutter}
+                  className="flex h-15 w-80 items-center justify-center gap-2 rounded-full border-2 border-accent bg-accent text-lg font-semibold text-white transition-opacity hover:opacity-90"
+                >
+                  <svg viewBox="0 0 24 24" className="size-6" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+                    <path d="M4 8h3l2-3h6l2 3h3v11H4z" />
+                    <circle cx="12" cy="13" r="3.5" />
+                  </svg>
+                  Jepret
+                </button>
+              )}
               {retakeIndex !== null ? (
                 <button
                   type="button"
@@ -667,9 +733,7 @@ export function PhotoBooth() {
               ) : isShooting ? (
                 <button
                   type="button"
-                  onClick={() => {
-                    shootingRef.current = false;
-                  }}
+                  onClick={cancelShooting}
                   className="flex h-15 w-80 items-center justify-center rounded-full border-2 border-accent text-lg font-semibold text-accent transition-colors hover:bg-accent/5"
                 >
                   Batalkan
