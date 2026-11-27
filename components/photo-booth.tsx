@@ -27,8 +27,10 @@ import {
   frameColors,
   frameControls,
   framePresets,
+  patternScaleControl,
   type FrameStyle,
 } from "@/lib/frames";
+import { createPatternPreview, patterns, type FramePatternId } from "@/lib/patterns";
 import { layouts } from "@/lib/layouts";
 import { stickerPacks } from "@/lib/stickers";
 import type { BoothPhase, Photo } from "@/lib/types";
@@ -49,6 +51,15 @@ const settingsTabs: { id: SettingsTab; label: string }[] = [
   { id: "photos", label: "Foto" },
   { id: "frame", label: "Bingkai" },
   { id: "effects", label: "Efek" },
+];
+
+const contentFrameKeys = [
+  "color",
+  "patternId",
+  "patternColor",
+  "patternScale",
+  "caption",
+  "showDate",
 ];
 
 const sectionTitleClass = "text-base font-semibold text-black/85";
@@ -252,6 +263,18 @@ export function PhotoBooth() {
   const hasLiveSlots = slotPhotos.some((photo) => photo.clip);
   const liveFrames = liveState.key === slotKey ? liveState.frames : null;
   const activePreview: PreviewTab = hasLiveSlots ? previewTab : "static";
+  const isPatternPanelOpen = phase === "result" && settingsTab === "frame";
+  const patternPreviews = useMemo(
+    () =>
+      isPatternPanelOpen
+        ? patterns.map((pattern) => ({
+            id: pattern.id,
+            label: pattern.label,
+            url: createPatternPreview(pattern.id, 160, frameStyle.patternColor, frameStyle.color),
+          }))
+        : [],
+    [isPatternPanelOpen, frameStyle.patternColor, frameStyle.color],
+  );
   const previewTabs: { id: PreviewTab; label: string }[] = [
     { id: "static", label: "Strip Foto" },
     { id: "live", label: "Live Strip" },
@@ -360,9 +383,7 @@ export function PhotoBooth() {
   }
 
   function updateFrameStyle(patch: Partial<FrameStyle>) {
-    const isShapeChange = Object.keys(patch).some(
-      (key) => key !== "color" && key !== "caption" && key !== "showDate",
-    );
+    const isShapeChange = Object.keys(patch).some((key) => !contentFrameKeys.includes(key));
     if (isShapeChange) {
       setFramePresetId("custom");
     }
@@ -374,6 +395,9 @@ export function PhotoBooth() {
     setFrameStyle((current) => ({
       ...defaultFrameStyle,
       color: current.color,
+      patternId: current.patternId,
+      patternColor: current.patternColor,
+      patternScale: current.patternScale,
       caption: current.caption,
       showDate: current.showDate,
       ...framePresets.find((preset) => preset.id === id)!.style,
@@ -1378,6 +1402,119 @@ export function PhotoBooth() {
                             />
                           ))}
                         </div>
+                      </div>
+
+                      <div>
+                        <h3 className={sectionTitleClass}>Pola latar</h3>
+                        <div className="mt-3 grid grid-cols-4 gap-2.5 sm:grid-cols-5">
+                          <button
+                            type="button"
+                            aria-pressed={frameStyle.patternId === "none"}
+                            onClick={() => updateFrameStyle({ patternId: "none" })}
+                            className="press group flex flex-col items-center gap-1.5"
+                          >
+                            <span
+                              style={{ backgroundColor: frameStyle.color }}
+                              className={`flex aspect-square w-full items-center justify-center rounded-xl border-2 text-black/40 ${
+                                frameStyle.patternId === "none"
+                                  ? "border-accent ring-2 ring-accent/25"
+                                  : "border-black/15 group-hover:border-black/40"
+                              }`}
+                            >
+                              <svg viewBox="0 0 24 24" className="size-5" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round">
+                                <circle cx="12" cy="12" r="8" />
+                                <path d="m6.5 6.5 11 11" />
+                              </svg>
+                            </span>
+                            <span className="text-[11px] leading-tight font-medium text-black/70">Polos</span>
+                          </button>
+                          {patternPreviews.map((pattern) => (
+                            <button
+                              key={pattern.id}
+                              type="button"
+                              aria-pressed={frameStyle.patternId === pattern.id}
+                              onClick={() => updateFrameStyle({ patternId: pattern.id as FramePatternId })}
+                              className="press group flex flex-col items-center gap-1.5"
+                            >
+                              <span
+                                style={{ backgroundImage: `url(${pattern.url})` }}
+                                className={`relative block aspect-square w-full rounded-xl border-2 bg-cover bg-center ${
+                                  frameStyle.patternId === pattern.id
+                                    ? "border-accent ring-2 ring-accent/25"
+                                    : "border-black/15 group-hover:border-black/40"
+                                }`}
+                              >
+                                {frameStyle.patternId === pattern.id && (
+                                  <span className="absolute -top-1.5 -right-1.5 flex size-5 animate-pop-in items-center justify-center rounded-full bg-accent-ink text-white shadow-sm">
+                                    <svg viewBox="0 0 24 24" className="size-3" fill="none" stroke="currentColor" strokeWidth="3.5" strokeLinecap="round" strokeLinejoin="round">
+                                      <path d="m5 12 5 5L20 7" />
+                                    </svg>
+                                  </span>
+                                )}
+                              </span>
+                              <span className="text-[11px] leading-tight font-medium text-black/70">
+                                {pattern.label}
+                              </span>
+                            </button>
+                          ))}
+                        </div>
+
+                        {frameStyle.patternId !== "none" && (
+                          <div className="mt-4 flex animate-fade-in flex-col gap-4 rounded-2xl bg-black/4 p-4">
+                            <div>
+                              <span className="text-xs font-medium text-black/70">Warna pola</span>
+                              <div className="mt-2.5 flex flex-wrap gap-2.5">
+                                <label
+                                  title="Pilih warna pola sendiri"
+                                  className={`press relative size-7 shrink-0 cursor-pointer overflow-hidden rounded-full ${
+                                    frameColors.includes(frameStyle.patternColor)
+                                      ? ""
+                                      : "ring-2 ring-accent ring-offset-2"
+                                  }`}
+                                  style={{ backgroundImage: rainbowGradient }}
+                                >
+                                  <input
+                                    type="color"
+                                    aria-label="Pilih warna pola sendiri"
+                                    value={frameStyle.patternColor}
+                                    onChange={(event) => updateFrameStyle({ patternColor: event.target.value })}
+                                    className="absolute inset-0 size-full cursor-pointer opacity-0"
+                                  />
+                                </label>
+                                {frameColors.map((color) => (
+                                  <button
+                                    key={color}
+                                    type="button"
+                                    aria-label={`Warna pola ${color}`}
+                                    aria-pressed={frameStyle.patternColor === color}
+                                    title={color}
+                                    onClick={() => updateFrameStyle({ patternColor: color })}
+                                    style={{ backgroundColor: color }}
+                                    className={`press size-7 shrink-0 rounded-full border border-black/25 ${
+                                      frameStyle.patternColor === color ? "ring-2 ring-accent ring-offset-2" : ""
+                                    }`}
+                                  />
+                                ))}
+                              </div>
+                            </div>
+                            <label className="flex flex-col gap-1.5 text-xs text-black/60">
+                              <span className="flex justify-between">
+                                Ukuran pola
+                                <span className="font-medium text-black/70">{frameStyle.patternScale}%</span>
+                              </span>
+                              <input
+                                type="range"
+                                min={patternScaleControl.min}
+                                max={patternScaleControl.max}
+                                step={patternScaleControl.step}
+                                value={frameStyle.patternScale}
+                                onChange={(event) =>
+                                  updateFrameStyle({ patternScale: Number(event.target.value) })
+                                }
+                              />
+                            </label>
+                          </div>
+                        )}
                       </div>
 
                       <div>

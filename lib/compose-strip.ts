@@ -2,6 +2,7 @@ import type { FilterParams } from "@/lib/filters";
 import type { FrameStyle } from "@/lib/frames";
 import type { Layout } from "@/lib/layouts";
 import type { Photo } from "@/lib/types";
+import { getPatternCanvas } from "@/lib/patterns";
 import { getSharedRenderer, type RenderSource } from "@/lib/webgl-filter";
 
 const stickerCorners = [
@@ -58,6 +59,24 @@ export function composeStrip(target: HTMLCanvasElement, options: StripOptions) {
   context.roundRect(0, 0, target.width, target.height, frameStyle.frameRadius);
   context.fill();
 
+  if (frameStyle.patternId !== "none") {
+    context.save();
+    context.clip();
+    context.drawImage(
+      getPatternCanvas(
+        frameStyle.patternId,
+        target.width,
+        target.height,
+        frameStyle.patternColor,
+        frameStyle.color,
+        frameStyle.patternScale,
+      ),
+      0,
+      0,
+    );
+    context.restore();
+  }
+
   const renderer = getSharedRenderer();
   if (renderer.canvas.width !== slotWidth) {
     renderer.canvas.width = slotWidth;
@@ -107,9 +126,41 @@ export function composeStrip(target: HTMLCanvasElement, options: StripOptions) {
     const dateSize = Math.round(titleSize * 0.6);
     const hasBoth = hasCaption && frameStyle.showDate;
 
-    context.fillStyle = isDarkFrame ? "#ffffff" : "#111111";
+    const dateLabel = new Date(capturedAt).toLocaleDateString("id-ID", {
+      day: "2-digit",
+      month: "long",
+      year: "numeric",
+    });
+
     context.textAlign = "center";
     context.textBaseline = "middle";
+
+    if (frameStyle.patternId !== "none") {
+      context.font = `600 ${titleSize}px ${fontFamily}`;
+      const captionWidth = hasCaption ? context.measureText(frameStyle.caption).width : 0;
+      context.font = `400 ${dateSize}px ${fontFamily}`;
+      const dateWidth = frameStyle.showDate ? context.measureText(dateLabel).width : 0;
+      const plateWidth = Math.min(target.width - 24, Math.max(captionWidth, dateWidth) + titleSize * 2);
+      const plateHeight = Math.min(
+        footerHeight - 36,
+        (hasBoth ? titleSize + dateSize : hasCaption ? titleSize : dateSize) + titleSize * 1.1,
+      );
+      context.fillStyle = frameStyle.color;
+      context.strokeStyle = frameStyle.patternColor;
+      context.lineWidth = 3;
+      context.beginPath();
+      context.roundRect(
+        (target.width - plateWidth) / 2,
+        footerTop + (footerHeight - plateHeight) / 2,
+        plateWidth,
+        plateHeight,
+        plateHeight / 2,
+      );
+      context.fill();
+      context.stroke();
+    }
+
+    context.fillStyle = isDarkFrame ? "#ffffff" : "#111111";
 
     if (hasCaption) {
       context.font = `600 ${titleSize}px ${fontFamily}`;
@@ -123,11 +174,7 @@ export function composeStrip(target: HTMLCanvasElement, options: StripOptions) {
       context.globalAlpha = 0.6;
       context.font = `400 ${dateSize}px ${fontFamily}`;
       context.fillText(
-        new Date(capturedAt).toLocaleDateString("id-ID", {
-          day: "2-digit",
-          month: "long",
-          year: "numeric",
-        }),
+        dateLabel,
         target.width / 2,
         footerTop + footerHeight * (hasBoth ? 0.68 : 0.5),
       );

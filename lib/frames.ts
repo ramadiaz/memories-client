@@ -1,3 +1,5 @@
+import type { FramePatternId } from "@/lib/patterns";
+
 export const frameColors = [
   "#ffffff",
   "#000000",
@@ -15,6 +17,9 @@ export const frameColors = [
 
 export type FrameStyle = {
   color: string;
+  patternId: FramePatternId;
+  patternColor: string;
+  patternScale: number;
   padding: number;
   gap: number;
   frameRadius: number;
@@ -36,6 +41,9 @@ export type NumericFrameKey =
 
 export const defaultFrameStyle: FrameStyle = {
   color: "#ffffff",
+  patternId: "none",
+  patternColor: "#ff528f",
+  patternScale: 100,
   padding: 48,
   gap: 24,
   frameRadius: 0,
@@ -46,6 +54,8 @@ export const defaultFrameStyle: FrameStyle = {
   caption: "Memories",
   showDate: true,
 };
+
+export const patternScaleControl = { min: 50, max: 220, step: 5 };
 
 export const frameControls: {
   key: NumericFrameKey;
@@ -78,6 +88,11 @@ export const framePresets: { id: string; label: string; style: Partial<FrameStyl
     id: "seamless",
     label: "Tanpa Jarak",
     style: { padding: 0, gap: 0, frameRadius: 0, photoRadius: 0, footerHeight: 130 },
+  },
+  {
+    id: "wide",
+    label: "Lebar",
+    style: { padding: 100, gap: 52, frameRadius: 0, photoRadius: 0, footerHeight: 180 },
   },
   {
     id: "outlined",
