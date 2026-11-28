@@ -10,7 +10,11 @@ import { maxSavedSessions } from "@/lib/config";
 import type { GalleryList, GallerySession } from "@/lib/gallery";
 
 function formatDate(value: string) {
-  return new Date(value).toLocaleDateString("id-ID", { day: "numeric", month: "long", year: "numeric", hour: "2-digit", minute: "2-digit" });
+  return new Date(value).toLocaleDateString("id-ID", { day: "numeric", month: "short", year: "numeric" });
+}
+
+function formatTime(value: string) {
+  return new Date(value).toLocaleTimeString("id-ID", { hour: "2-digit", minute: "2-digit" });
 }
 
 export function GalleryView() {
@@ -270,58 +274,79 @@ export function GalleryView() {
                 <div>
                   <p className="text-sm font-semibold text-black/85">{formatDate(session.created_at)}</p>
                   <p className="mt-0.5 text-xs text-black/60">
-                    {rawCount} foto asli{hasLive ? " + video live" : ""}
+                    {formatTime(session.created_at)} · {rawCount} foto{hasLive ? " + live" : ""}
                   </p>
                 </div>
-                <div className="flex gap-2">
+                <div className="flex flex-col gap-2">
                   {session.share_token ? (
-                    <>
-                      <button
-                        type="button"
-                        disabled={isBusy}
-                        onClick={() => copyShare(session)}
-                        className="press h-10 flex-1 rounded-full bg-accent text-sm font-semibold text-white hover:opacity-90 disabled:opacity-60"
-                      >
-                        Salin Link
-                      </button>
+                    <button
+                      type="button"
+                      disabled={isBusy}
+                      onClick={() => copyShare(session)}
+                      className="press h-11 rounded-full bg-accent text-sm font-semibold whitespace-nowrap text-white hover:opacity-90 disabled:opacity-60 sm:h-10"
+                    >
+                      Salin Link
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      disabled={isBusy}
+                      onClick={() => copyShare(session)}
+                      className="press h-11 rounded-full border-2 border-accent text-sm font-semibold whitespace-nowrap text-accent-ink hover:bg-accent/5 disabled:opacity-60 sm:h-10"
+                    >
+                      Bagikan
+                    </button>
+                  )}
+                  <div className="grid grid-flow-col auto-cols-fr gap-2">
+                    {session.share_token ? (
                       <button
                         type="button"
                         disabled={isBusy}
                         onClick={() => stopShare(session)}
                         aria-label="Matikan link share"
                         title="Matikan link share"
-                        className="press flex size-10 items-center justify-center rounded-full border border-black/25 text-black/75 hover:bg-black/5 disabled:opacity-60"
+                        className="press flex h-11 items-center justify-center gap-1 rounded-full border border-black/25 px-1 text-xs font-medium whitespace-nowrap text-black/75 hover:bg-black/5 disabled:opacity-60 sm:h-10 sm:gap-1.5"
                       >
-                        <svg viewBox="0 0 24 24" className="size-5" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                        <svg viewBox="0 0 24 24" className="size-4.5 shrink-0" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
                           <path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1M4 4l16 16" />
                         </svg>
+                        <span className="hidden min-[480px]:inline">Matikan</span>
                       </button>
-                    </>
-                  ) : (
+                    ) : (
+                      <button
+                        type="button"
+                        aria-label="Lihat sesi"
+                        title="Lihat sesi"
+                        onClick={() => {
+                          setActiveUuid(session.uuid);
+                          viewerRef.current?.showModal();
+                        }}
+                        className="press flex h-11 items-center justify-center gap-1 rounded-full border border-black/25 px-1 text-xs font-medium whitespace-nowrap text-black/75 hover:bg-black/5 sm:h-10 sm:gap-1.5"
+                      >
+                        <svg viewBox="0 0 24 24" className="size-4.5 shrink-0" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                          <path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z" />
+                          <circle cx="12" cy="12" r="3" />
+                        </svg>
+                        <span className="hidden min-[480px]:inline">Lihat</span>
+                      </button>
+                    )}
                     <button
                       type="button"
                       disabled={isBusy}
-                      onClick={() => copyShare(session)}
-                      className="press h-10 flex-1 rounded-full border-2 border-accent text-sm font-semibold text-accent-ink hover:bg-accent/5 disabled:opacity-60"
+                      aria-label="Hapus sesi"
+                      title="Hapus sesi"
+                      onClick={() => {
+                        setPendingDelete(session);
+                        deleteRef.current?.showModal();
+                      }}
+                      className="press flex h-11 items-center justify-center gap-1 rounded-full border border-red-300 px-1 text-xs font-medium whitespace-nowrap text-red-600 hover:bg-red-50 disabled:opacity-60 sm:h-10 sm:gap-1.5"
                     >
-                      Bagikan
+                      <svg viewBox="0 0 24 24" className="size-4.5 shrink-0" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                        <path d="M4 7h16M10 11v6M14 11v6M6 7l1 12a1 1 0 0 0 1 1h8a1 1 0 0 0 1-1l1-12M9 7V4h6v3" />
+                      </svg>
+                      <span className="hidden min-[480px]:inline">Hapus</span>
                     </button>
-                  )}
-                  <button
-                    type="button"
-                    disabled={isBusy}
-                    aria-label="Hapus sesi"
-                    title="Hapus sesi"
-                    onClick={() => {
-                      setPendingDelete(session);
-                      deleteRef.current?.showModal();
-                    }}
-                    className="press flex size-10 items-center justify-center rounded-full border border-red-300 text-red-600 hover:bg-red-50 disabled:opacity-60"
-                  >
-                    <svg viewBox="0 0 24 24" className="size-5" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                      <path d="M4 7h16M10 11v6M14 11v6M6 7l1 12a1 1 0 0 0 1 1h8a1 1 0 0 0 1-1l1-12M9 7V4h6v3" />
-                    </svg>
-                  </button>
+                  </div>
                 </div>
               </div>
             </li>

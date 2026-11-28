@@ -36,7 +36,7 @@ export function Navbar({ phase, canOpenResult, isBusy, onSelectStep }: NavbarPro
     >
       <div className="mx-auto flex h-16 w-full max-w-6xl items-center gap-3 px-4 sm:px-6">
         <div className="flex flex-1 justify-start">
-          <Link href="/" aria-label="Memories, ke beranda" className="press flex items-center rounded-lg">
+          <Link href="/" aria-label="Memories, ke beranda" className="press flex items-center rounded-lg pointer-coarse:min-h-11">
             <Image
               src="/brand/logo.svg"
               alt="Memories"
@@ -82,7 +82,7 @@ export function Navbar({ phase, canOpenResult, isBusy, onSelectStep }: NavbarPro
                       ? "Ambil foto dulu sampai slot terisi"
                       : undefined
                   }
-                  className={`press flex h-9 items-center gap-2 rounded-full pr-3 pl-1.5 text-sm whitespace-nowrap transition-colors ${
+                  className={`press flex h-9 items-center gap-2 rounded-full pr-3 pl-1.5 text-sm whitespace-nowrap transition-colors pointer-coarse:h-11 ${
                     isActive
                       ? "bg-accent/10 font-semibold text-accent-ink"
                       : "text-black/60 enabled:hover:bg-black/5 enabled:hover:text-black/80 disabled:opacity-50"

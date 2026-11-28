@@ -32,7 +32,7 @@ export function SegmentedTabs<T extends string>({ tabs, value, onChange, ariaLab
           role="tab"
           aria-selected={tab.id === value}
           onClick={() => onChange(tab.id)}
-          className={`relative z-10 flex h-9 items-center justify-center gap-2 rounded-full text-sm font-medium transition-colors ${
+          className={`relative z-10 flex h-9 items-center justify-center gap-2 rounded-full text-sm font-medium transition-colors pointer-coarse:h-11 ${
             tab.id === value ? "font-semibold text-accent-ink" : "text-black/60 hover:text-black/80"
           }`}
         >

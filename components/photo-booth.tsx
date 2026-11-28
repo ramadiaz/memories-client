@@ -811,15 +811,15 @@ export function PhotoBooth() {
       <main className="mx-auto flex w-full max-w-6xl flex-1 flex-col items-center px-4 py-8 sm:px-6">
         {phase === "capture" ? (
           <div className="relative flex w-full max-w-180 flex-col gap-4">
-            <div className="flex items-center justify-between gap-3">
-              <div className="flex gap-3">
+            <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2">
+              <div className="grid w-full grid-cols-4 gap-2 sm:flex sm:w-auto sm:gap-3">
                 {timerOptions.map((seconds) => (
                   <button
                     key={seconds}
                     type="button"
                     disabled={isShooting}
                     onClick={() => setTimerSeconds(seconds)}
-                    className={`press flex h-11 items-center gap-2 rounded-lg border bg-white/40 px-4 text-base disabled:opacity-40 ${
+                    className={`press flex h-11 items-center justify-center gap-1.5 rounded-lg border bg-white/40 px-2 text-sm sm:justify-start sm:gap-2 sm:px-4 sm:text-base disabled:opacity-40 ${
                       timerSeconds === seconds
                         ? "border-black/80 font-medium text-black/80"
                         : "border-black/12 text-black/65 hover:border-black/40"
@@ -844,7 +844,7 @@ export function PhotoBooth() {
                 disabled={isShooting}
                 onClick={() => setLiveEnabled((current) => !current)}
                 title="Rekam beberapa detik sebelum jepret, seperti Live Photo"
-                className={`press flex h-11 items-center gap-2 rounded-lg border px-4 text-base disabled:opacity-40 ${
+                className={`press flex h-11 items-center gap-1.5 rounded-lg border px-3 text-sm sm:gap-2 sm:px-4 sm:text-base disabled:opacity-40 ${
                   liveEnabled
                     ? "border-accent bg-accent/10 font-medium text-accent-ink"
                     : "border-black/12 bg-white/40 text-black/65 hover:border-black/40"
@@ -858,7 +858,7 @@ export function PhotoBooth() {
                 Live
               </button>
               <label
-                className={`press flex h-10 cursor-pointer items-center gap-2 rounded-full border border-accent bg-white/40 px-5 text-sm font-medium text-accent-ink hover:bg-accent/5 ${
+                className={`press flex h-11 cursor-pointer items-center gap-2 rounded-full border border-accent bg-white/40 px-4 text-sm font-medium text-accent-ink hover:bg-accent/5 sm:h-10 sm:px-5 ${
                   isShooting ? "pointer-events-none opacity-40" : ""
                 }`}
               >
@@ -880,17 +880,17 @@ export function PhotoBooth() {
             </div>
 
             <div
-              className={`relative flex gap-2 xl:absolute xl:top-15 xl:right-full xl:mr-6 xl:flex-col ${
+              className={`relative flex w-full justify-center gap-2 xl:absolute xl:top-15 xl:right-full xl:mr-6 xl:w-auto xl:flex-col ${
                 isShooting ? "pointer-events-none opacity-40" : ""
               }`}
             >
-              <div className="flex gap-2 rounded-2xl border border-black/5 bg-white p-2 shadow-lg xl:flex-col">
+              <div className="flex w-full max-w-sm gap-2 rounded-2xl border border-black/5 bg-white p-2 shadow-lg xl:w-auto xl:max-w-none xl:flex-col">
                 {toolButtons.map((tool) => (
                   <button
                     key={tool.id}
                     type="button"
                     onClick={() => setActivePanel(activePanel === tool.id ? null : tool.id)}
-                    className={`press flex h-16 w-16 flex-col items-center justify-center gap-1.5 rounded-xl border text-xs font-medium ${
+                    className={`press flex h-16 min-w-0 flex-1 flex-col items-center justify-center gap-1.5 rounded-xl border text-xs font-medium xl:w-16 xl:flex-none ${
                       activePanel === tool.id
                         ? "border-accent bg-accent/10 text-accent-ink"
                         : "border-transparent bg-black/6 text-black/80 hover:bg-black/10"
@@ -903,7 +903,7 @@ export function PhotoBooth() {
               </div>
 
               {activePanel && (
-                <div className="absolute top-full left-0 z-20 mt-3 max-h-96 w-72 overflow-y-auto rounded-2xl border border-black/10 bg-white p-4 shadow-xl xl:top-0 xl:left-full xl:mt-0 xl:ml-4">
+                <div className="absolute top-full left-1/2 z-20 mt-3 max-h-96 w-[min(18rem,calc(100vw-2rem))] -translate-x-1/2 overflow-y-auto rounded-2xl border border-black/10 bg-white p-4 shadow-xl xl:top-0 xl:left-full xl:mt-0 xl:ml-4 xl:translate-x-0">
                   {activePanel === "grid" && (
                     <div className="grid grid-cols-2 gap-2">{layoutButtons(selectLayout)}</div>
                   )}
@@ -971,7 +971,7 @@ export function PhotoBooth() {
               )}
             </div>
 
-            <div className="flex flex-wrap justify-center gap-2 xl:absolute xl:top-15 xl:left-full xl:ml-6 xl:max-h-150 xl:w-32 xl:flex-col xl:flex-nowrap xl:overflow-y-auto">
+            <div className="grid grid-cols-4 justify-center gap-2 sm:flex sm:flex-wrap xl:absolute xl:top-15 xl:left-full xl:ml-6 xl:max-h-150 xl:w-32 xl:flex-col xl:flex-nowrap xl:overflow-y-auto">
               {Array.from({ length: tileCount }, (_, index) => {
                 const photo = photos[index];
                 return (
@@ -985,7 +985,7 @@ export function PhotoBooth() {
                       aspectRatio: layout.aspect,
                       backgroundImage: photo ? `url(${photo.url})` : undefined,
                     }}
-                    className={`relative w-24 shrink-0 rounded-lg border-2 bg-black/6 bg-cover bg-center transition-colors xl:w-full ${
+                    className={`relative w-full min-w-0 shrink-0 rounded-lg border-2 sm:w-24 bg-black/6 bg-cover bg-center transition-colors xl:w-full ${
                       shootingIndex === index ? "border-accent" : "border-transparent hover:border-black/30"
                     }`}
                   >
@@ -1014,7 +1014,7 @@ export function PhotoBooth() {
                 <button
                   type="button"
                   onClick={pressShutter}
-                  className="press flex h-15 w-80 animate-pop-in items-center justify-center gap-2 rounded-full border-2 border-accent bg-accent text-lg font-semibold text-white hover:opacity-90"
+                  className="press flex h-15 w-full max-w-none sm:max-w-80 animate-pop-in items-center justify-center gap-2 rounded-full border-2 border-accent bg-accent text-lg font-semibold text-white hover:opacity-90"
                 >
                   <svg viewBox="0 0 24 24" className="size-6" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
                     <path d="M4 8h3l2-3h6l2 3h3v11H4z" />
@@ -1027,7 +1027,7 @@ export function PhotoBooth() {
                 <button
                   type="button"
                   onClick={cancelRetake}
-                  className="press flex h-15 w-80 items-center justify-center rounded-full border-2 border-accent text-lg font-semibold text-accent-ink hover:bg-accent/5"
+                  className="press flex h-15 w-full max-w-none sm:max-w-80 items-center justify-center rounded-full border-2 border-accent text-lg font-semibold text-accent-ink hover:bg-accent/5"
                 >
                   Batalkan
                 </button>
@@ -1035,7 +1035,7 @@ export function PhotoBooth() {
                 <button
                   type="button"
                   onClick={cancelShooting}
-                  className="press flex h-15 w-80 items-center justify-center rounded-full border-2 border-accent text-lg font-semibold text-accent-ink hover:bg-accent/5"
+                  className="press flex h-15 w-full max-w-none sm:max-w-80 items-center justify-center rounded-full border-2 border-accent text-lg font-semibold text-accent-ink hover:bg-accent/5"
                 >
                   Batalkan
                 </button>
@@ -1044,7 +1044,7 @@ export function PhotoBooth() {
                   <button
                     type="button"
                     onClick={finishCapture}
-                    className="press flex h-15 w-80 items-center justify-center rounded-full border-2 border-accent bg-accent text-lg font-semibold text-white hover:opacity-90"
+                    className="press flex h-15 w-full max-w-none sm:max-w-80 items-center justify-center rounded-full border-2 border-accent bg-accent text-lg font-semibold text-white hover:opacity-90"
                   >
                     Berikutnya ({photos.length} foto)
                   </button>
@@ -1052,7 +1052,7 @@ export function PhotoBooth() {
                     type="button"
                     disabled={status !== "ready"}
                     onClick={() => shoot(1, null)}
-                    className="press flex h-12 w-80 items-center justify-center gap-2 rounded-full border-2 border-accent text-base font-semibold text-accent-ink hover:bg-accent/5 disabled:opacity-50"
+                    className="press flex h-12 w-full max-w-none sm:max-w-80 items-center justify-center gap-2 rounded-full border-2 border-accent text-base font-semibold text-accent-ink hover:bg-accent/5 disabled:opacity-50"
                   >
                     <svg viewBox="0 0 24 24" className="size-5" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
                       <path d="M4 8h3l2-3h6l2 3h3v11H4z" />
@@ -1066,7 +1066,7 @@ export function PhotoBooth() {
                   type="button"
                   disabled={status !== "ready"}
                   onClick={() => shoot(slotCount - photos.length, null)}
-                  className="press flex h-15 w-80 items-center justify-center gap-2 rounded-full border-2 border-accent bg-accent text-lg font-semibold text-white hover:opacity-90 disabled:opacity-50"
+                  className="press flex h-15 w-full max-w-none sm:max-w-80 items-center justify-center gap-2 rounded-full border-2 border-accent bg-accent text-lg font-semibold text-white hover:opacity-90 disabled:opacity-50"
                 >
                   <svg viewBox="0 0 24 24" className="size-6" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
                     <path d="M4 8h3l2-3h6l2 3h3v11H4z" />
@@ -1391,7 +1391,7 @@ export function PhotoBooth() {
                                       onClick={() => startRetake(index)}
                                       title="Potret ulang foto ini"
                                       aria-label={`Potret ulang foto ${index + 1}`}
-                                      className="press flex size-7 items-center justify-center rounded-full bg-white/95 text-black/70 shadow-sm hover:text-accent-ink"
+                                      className="press flex size-7 items-center justify-center rounded-full bg-white/95 text-black/70 shadow-sm hover:text-accent-ink pointer-coarse:size-9"
                                     >
                                       <svg viewBox="0 0 24 24" className="size-4" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
                                         <path d="M4 8h3l2-3h6l2 3h3v11H4z" />
@@ -1404,7 +1404,7 @@ export function PhotoBooth() {
                                         onClick={() => deletePhoto(photo.id)}
                                         title="Hapus foto ini"
                                         aria-label={`Hapus foto ${index + 1}`}
-                                        className="press flex size-7 items-center justify-center rounded-full bg-white/95 text-black/70 shadow-sm hover:text-red-500"
+                                        className="press flex size-7 items-center justify-center rounded-full bg-white/95 text-black/70 shadow-sm hover:text-red-500 pointer-coarse:size-9"
                                       >
                                         <svg viewBox="0 0 24 24" className="size-4" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
                                           <path d="m6 6 12 12M18 6 6 18" />
@@ -1420,7 +1420,7 @@ export function PhotoBooth() {
                                       downloadBlob(photo.blob, `memories-foto-${index + 1}.jpg`);
                                       showToast(`Foto ${index + 1} diunduh`);
                                     }}
-                                    className="press flex h-8 items-center justify-center rounded-full border border-black/15 text-xs font-medium text-black/70 hover:border-accent hover:text-accent-ink"
+                                    className="press flex h-8 items-center justify-center rounded-full border border-black/15 text-xs font-medium text-black/70 hover:border-accent hover:text-accent-ink pointer-coarse:h-10"
                                   >
                                     Foto
                                   </button>
@@ -1434,7 +1434,7 @@ export function PhotoBooth() {
                                       }
                                     }}
                                     title={photo.clip ? "Unduh live photo" : "Live photo tidak tersedia"}
-                                    className="press flex h-8 items-center justify-center rounded-full border border-black/15 text-xs font-medium text-black/70 enabled:hover:border-accent enabled:hover:text-accent-ink disabled:opacity-35"
+                                    className="press flex h-8 items-center justify-center rounded-full border border-black/15 text-xs font-medium text-black/70 enabled:hover:border-accent enabled:hover:text-accent-ink disabled:opacity-35 pointer-coarse:h-10"
                                   >
                                     Live
                                   </button>
