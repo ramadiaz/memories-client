@@ -13,7 +13,7 @@ export default function SharedPage() {
   return (
     <>
       <SimpleHeader />
-      <main className="mx-auto w-full max-w-2xl flex-1 px-4 py-8 sm:px-6">
+      <main className="mx-auto w-full max-w-2xl flex-1 px-4 py-6 sm:px-6">
         <Suspense fallback={<p className="py-20 text-center text-sm text-black/60">Memuat...</p>}>
           <SharedView />
         </Suspense>
